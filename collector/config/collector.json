@@ -1,0 +1,32 @@
+{
+  "site": "blr-plant-1",
+  "poll_interval_ms": 500,
+  "worker_threads": 4,
+  "queue_capacity": 10000,
+  "modbus": { "response_timeout_ms": 500 },
+  "mqtt": {
+    "host": "mosquitto",
+    "port": 1883,
+    "client_id": "plantpulse-collector",
+    "qos": 1,
+    "keepalive_s": 30,
+    "topic_prefix": "plantpulse"
+  },
+  "register_profiles": {
+    "rotating-machine-v1": {
+      "timestamp_address": 0,
+      "counter_address": 4,
+      "signals": [
+        { "name": "temperature_c",  "address": 10, "scale": 0.01 },
+        { "name": "vibration_mm_s", "address": 11, "scale": 0.01 },
+        { "name": "current_a",      "address": 12, "scale": 0.01 },
+        { "name": "speed_rpm",      "address": 13, "scale": 1 }
+      ]
+    }
+  },
+  "devices": [
+    { "name": "pump-01",     "host": "plant-sim", "port": 5020, "unit_id": 1, "profile": "rotating-machine-v1" },
+    { "name": "motor-01",    "host": "plant-sim", "port": 5021, "unit_id": 1, "profile": "rotating-machine-v1" },
+    { "name": "conveyor-01", "host": "plant-sim", "port": 5022, "unit_id": 1, "profile": "rotating-machine-v1" }
+  ]
+}

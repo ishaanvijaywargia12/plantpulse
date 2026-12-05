@@ -1,0 +1,48 @@
+name: plantpulse
+
+services:
+  plant-sim:
+    build: ./sim
+    image: plantpulse/sim:dev
+    environment:
+      TICK_HZ: "10"
+      FAULT_MEAN_INTERVAL_S: "${FAULT_MEAN_INTERVAL_S:-0}"   # 0 = manual faults only
+      FAULT_SEED: "42"
+    volumes:
+      - sim-data:/data          # ground_truth.jsonl lives here
+    ports:
+      - "127.0.0.1:${SIM_API_PORT:-18080}:8080"   # fault-injection API (host port configurable)
+      - "127.0.0.1:5020-5022:5020-5022"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    volumes:
+      - ./deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "127.0.0.1:${MQTT_HOST_PORT:-1883}:1883"
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-t", "$$SYS/broker/uptime", "-C", "1", "-W", "2"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  collector:
+    build:
+      context: ./collector
+      target: runtime
+    image: plantpulse/collector:dev
+    environment:
+      POLL_INTERVAL_MS: "${POLL_INTERVAL_MS:-500}"
+    depends_on:
+      plant-sim: { condition: service_healthy }
+      mosquitto: { condition: service_healthy }
+    restart: unless-stopped
+    stop_grace_period: 10s
+
+volumes:
+  sim-data:
