@@ -156,6 +156,13 @@ class FaultInjector:
             except ValueError:
                 pass  # a manual fault started on this machine in the meantime
 
+    def set_mean_interval(self, mean_interval_s: float | None) -> None:
+        """Turn random faults on (mean seconds between faults per idle machine) or off."""
+        if mean_interval_s is not None and mean_interval_s <= 0:
+            mean_interval_s = None
+        with self._lock:
+            self._mean_interval_s = mean_interval_s
+
     # ---- applying faults -------------------------------------------------------------
 
     def expire(self, now_ms: int) -> None:

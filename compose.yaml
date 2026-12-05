@@ -58,6 +58,7 @@ services:
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?run scripts/init_env.sh}"
       INGEST_DB_PASSWORD: "${INGEST_DB_PASSWORD:?run scripts/init_env.sh}"
       GRAFANA_DB_PASSWORD: "${GRAFANA_DB_PASSWORD:?run scripts/init_env.sh}"
+      DETECT_DB_PASSWORD: "${DETECT_DB_PASSWORD:?run scripts/init_env.sh}"
     volumes:
       - ./deploy/timescaledb:/docker-entrypoint-initdb.d:ro
       - pg-data:/var/lib/postgresql/data
@@ -81,6 +82,20 @@ services:
     depends_on:
       timescaledb: { condition: service_healthy }
       mosquitto: { condition: service_healthy }
+    restart: unless-stopped
+    stop_grace_period: 10s
+
+  detect:
+    build:
+      context: .                  # repo root: the image trains on the simulator's models
+      dockerfile: detect/Dockerfile
+    image: plantpulse/detect:dev
+    environment:
+      DB_HOST: timescaledb
+      DB_USER: detect
+      DB_PASSWORD: "${DETECT_DB_PASSWORD:?run scripts/init_env.sh}"
+    depends_on:
+      timescaledb: { condition: service_healthy }
     restart: unless-stopped
     stop_grace_period: 10s
 

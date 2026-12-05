@@ -51,8 +51,20 @@ the version is pinned at 3.9.2, the last release with the stable datastore API. 
 writes a machine's whole register block in one `setValues` call. Because the asyncio server
 handles requests on the same event loop, a poll can never see half an update.
 
+## One plant, two drivers (M4)
+
+`Plant.step()` (`plant.py`) advances every machine and the fault injector by one tick. The live
+server calls it at 10 Hz and writes registers. `plantsim.offline` calls it as fast as it can
+(about 0.3 s per simulated hour), samples it at the collector's 2 Hz, and passes values through
+the register encoding, to make labelled train, validation and test sets for the detectors. The
+two cannot drift apart because they share the same code.
+
+Random faults can be switched on and off while the server runs (`POST /random_faults
+{"mean_interval_s": 300}`), so the live detection check does not need a restart, which would
+reset the thermal state and make the collector reconnect.
+
 ## Not yet done
 
-- Vibration comes from the model, not from a public bearing dataset. The NASA IMS licence
-  must be confirmed before using its run-to-failure trend to shape `bearing_wear` (M4).
+- Vibration comes from the model, not from a public bearing dataset. The NASA IMS dataset's
+  licence is unclear (see PLAN.md), so it was not used for M4 either.
 - OPC UA endpoint (M2b).

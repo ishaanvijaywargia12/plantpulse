@@ -1,0 +1,292 @@
+{
+  "window_ms": [
+    1796502647372,
+    1796504920900
+  ],
+  "minutes": 37.9,
+  "faults": 9,
+  "fault_counts": {
+    "bearing_wear": 5,
+    "overheat": 2,
+    "sensor_dropout": 2,
+    "stuck_value": 0
+  },
+  "results": [
+    {
+      "detector": "rules",
+      "alarms": 1,
+      "false_alarms": 0,
+      "precision": 1.0,
+      "recall": 0.1111111111111111,
+      "f1": 0.19999999999999998,
+      "false_alarms_per_machine_day": 0.0,
+      "chatter": 1.0,
+      "by_type": {
+        "bearing_wear": {
+          "faults": 5,
+          "detected": 0,
+          "recall": 0.0,
+          "ttd_median_s": null,
+          "ttd_p90_s": null,
+          "progress_median": null,
+          "signal_correct": null
+        },
+        "overheat": {
+          "faults": 2,
+          "detected": 0,
+          "recall": 0.0,
+          "ttd_median_s": null,
+          "ttd_p90_s": null,
+          "progress_median": null,
+          "signal_correct": null
+        },
+        "sensor_dropout": {
+          "faults": 2,
+          "detected": 1,
+          "recall": 0.5,
+          "ttd_median_s": 1.196,
+          "ttd_p90_s": 1.196,
+          "progress_median": 0.022885134230114235,
+          "signal_correct": 1.0
+        }
+      }
+    },
+    {
+      "detector": "ewma",
+      "alarms": 8,
+      "false_alarms": 0,
+      "precision": 1.0,
+      "recall": 0.6666666666666666,
+      "f1": 0.8,
+      "false_alarms_per_machine_day": 0.0,
+      "chatter": 1.3333333333333333,
+      "by_type": {
+        "bearing_wear": {
+          "faults": 5,
+          "detected": 5,
+          "recall": 1.0,
+          "ttd_median_s": 124.901,
+          "ttd_p90_s": 145.094,
+          "progress_median": 0.3326784261689012,
+          "signal_correct": 1.0
+        },
+        "overheat": {
+          "faults": 2,
+          "detected": 1,
+          "recall": 0.5,
+          "ttd_median_s": 9.002,
+          "ttd_p90_s": 9.002,
+          "progress_median": 0.03767189213167167,
+          "signal_correct": 1.0
+        },
+        "sensor_dropout": {
+          "faults": 2,
+          "detected": 0,
+          "recall": 0.0,
+          "ttd_median_s": null,
+          "ttd_p90_s": null,
+          "progress_median": null,
+          "signal_correct": null
+        }
+      },
+      "bearing_vibration_multiplier_at_median_detection": 1.2692530597876688
+    },
+    {
+      "detector": "rules+ewma",
+      "alarms": 9,
+      "false_alarms": 0,
+      "precision": 1.0,
+      "recall": 0.7777777777777778,
+      "f1": 0.8750000000000001,
+      "false_alarms_per_machine_day": 0.0,
+      "chatter": 1.2857142857142858,
+      "by_type": {
+        "bearing_wear": {
+          "faults": 5,
+          "detected": 5,
+          "recall": 1.0,
+          "ttd_median_s": 124.901,
+          "ttd_p90_s": 145.094,
+          "progress_median": 0.3326784261689012,
+          "signal_correct": 1.0
+        },
+        "overheat": {
+          "faults": 2,
+          "detected": 1,
+          "recall": 0.5,
+          "ttd_median_s": 9.002,
+          "ttd_p90_s": 9.002,
+          "progress_median": 0.03767189213167167,
+          "signal_correct": 1.0
+        },
+        "sensor_dropout": {
+          "faults": 2,
+          "detected": 1,
+          "recall": 0.5,
+          "ttd_median_s": 1.196,
+          "ttd_p90_s": 1.196,
+          "progress_median": 0.022885134230114235,
+          "signal_correct": 1.0
+        }
+      },
+      "bearing_vibration_multiplier_at_median_detection": 1.2692530597876688
+    }
+  ],
+  "alarms": [
+    {
+      "machine": "pump-01",
+      "detector": "rules",
+      "signal": "temperature_c",
+      "start_ts": 1796504530071,
+      "raise_ts": 1796504531070,
+      "end_ts": 1796504627073,
+      "peak_score": 0.0,
+      "closed": true
+    },
+    {
+      "machine": "conveyor-01",
+      "detector": "ewma",
+      "signal": "vibration_mm_s",
+      "start_ts": 1796504060067,
+      "raise_ts": 1796504061067,
+      "end_ts": 1796504265070,
+      "peak_score": 50.48869916323388,
+      "closed": true
+    },
+    {
+      "machine": "conveyor-01",
+      "detector": "ewma",
+      "signal": "temperature_c",
+      "start_ts": 1796503234155,
+      "raise_ts": 1796503235157,
+      "end_ts": 1796503271656,
+      "peak_score": 6.888633219777191,
+      "closed": true
+    },
+    {
+      "machine": "motor-01",
+      "detector": "ewma",
+      "signal": "vibration_mm_s",
+      "start_ts": 1796504477070,
+      "raise_ts": 1796504478071,
+      "end_ts": 1796504755077,
+      "peak_score": 72.71763212352025,
+      "closed": true
+    },
+    {
+      "machine": "conveyor-01",
+      "detector": "ewma",
+      "signal": "temperature_c",
+      "start_ts": 1796504265569,
+      "raise_ts": 1796504266570,
+      "end_ts": 1796504346570,
+      "peak_score": 6.888633219777191,
+      "closed": true
+    },
+    {
+      "machine": "conveyor-01",
+      "detector": "ewma",
+      "signal": "vibration_mm_s",
+      "start_ts": 1796502973671,
+      "raise_ts": 1796502974658,
+      "end_ts": 1796503233655,
+      "peak_score": 55.719571593551514,
+      "closed": true
+    },
+    {
+      "machine": "pump-01",
+      "detector": "ewma",
+      "signal": "temperature_c",
+      "start_ts": 1796502889670,
+      "raise_ts": 1796502890671,
+      "end_ts": 1796504899080,
+      "peak_score": 18.317228518234653,
+      "closed": true
+    },
+    {
+      "machine": "motor-01",
+      "detector": "ewma",
+      "signal": "vibration_mm_s",
+      "start_ts": 1796502886669,
+      "raise_ts": 1796502887669,
+      "end_ts": 1796503134156,
+      "peak_score": 70.31455744891151,
+      "closed": true
+    },
+    {
+      "machine": "motor-01",
+      "detector": "ewma",
+      "signal": "vibration_mm_s",
+      "start_ts": 1796503943569,
+      "raise_ts": 1796503944566,
+      "end_ts": 1796504214574,
+      "peak_score": 68.66244361011799,
+      "closed": true
+    }
+  ],
+  "fault_list": [
+    {
+      "machine": "motor-01",
+      "type": "bearing_wear",
+      "signal": "vibration_mm_s",
+      "start_ts": 1796502764569,
+      "end_ts": 1796503134596
+    },
+    {
+      "machine": "conveyor-01",
+      "type": "bearing_wear",
+      "signal": "vibration_mm_s",
+      "start_ts": 1796502818170,
+      "end_ts": 1796503234079
+    },
+    {
+      "machine": "pump-01",
+      "type": "overheat",
+      "signal": "temperature_c",
+      "start_ts": 1796502881669,
+      "end_ts": 1796503120627
+    },
+    {
+      "machine": "motor-01",
+      "type": "bearing_wear",
+      "signal": "vibration_mm_s",
+      "start_ts": 1796503819665,
+      "end_ts": 1796504214693
+    },
+    {
+      "machine": "conveyor-01",
+      "type": "bearing_wear",
+      "signal": "vibration_mm_s",
+      "start_ts": 1796503936769,
+      "end_ts": 1796504265395
+    },
+    {
+      "machine": "pump-01",
+      "type": "overheat",
+      "signal": "temperature_c",
+      "start_ts": 1796504021568,
+      "end_ts": 1796504283685
+    },
+    {
+      "machine": "motor-01",
+      "type": "bearing_wear",
+      "signal": "vibration_mm_s",
+      "start_ts": 1796504350068,
+      "end_ts": 1796504755211
+    },
+    {
+      "machine": "pump-01",
+      "type": "sensor_dropout",
+      "signal": "temperature_c",
+      "start_ts": 1796504529874,
+      "end_ts": 1796504582135
+    },
+    {
+      "machine": "pump-01",
+      "type": "sensor_dropout",
+      "signal": "temperature_c",
+      "start_ts": 1796504589972,
+      "end_ts": 1796504627174
+    }
+  ]
+}

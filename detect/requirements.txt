@@ -1,0 +1,6 @@
+# Pinned for reproducibility. Licences vetted in PLAN.md.
+numpy==2.5.5              # BSD-3-Clause (bundles MIT/Zlib/CC0 parts)
+scikit-learn==1.9.1       # BSD-3-Clause; pulls scipy (BSD-3), joblib (BSD-3), threadpoolctl (BSD-3)
+joblib==1.6.0             # BSD-3-Clause
+psycopg[binary]==3.3.9    # LGPL-3.0, used unmodified
+prometheus-client==0.26.0 # Apache-2.0

@@ -1,0 +1,427 @@
+{
+  "splits": {
+    "val": {
+      "hours": 72,
+      "seed": 22,
+      "mean_fault_interval_s": 1800
+    },
+    "test": {
+      "hours": 168,
+      "seed": 33,
+      "mean_fault_interval_s": 1800
+    }
+  },
+  "chosen": {
+    "ewma_half_life_s": 1800.0,
+    "ewma_z": 5.0,
+    "iforest_factor": 0.95,
+    "debounce_k": 3,
+    "clear_s": 30.0,
+    "warmup_s": 600
+  },
+  "tuning": {
+    "ewma": [
+      {
+        "half_life_s": 300.0,
+        "z": 3.0,
+        "key": 0.9588179817667399,
+        "precision": 0.9561128526645768,
+        "physical_recall": 200
+      },
+      {
+        "half_life_s": 300.0,
+        "z": 4.0,
+        "key": 0.9404931048892603,
+        "precision": 0.9918032786885246,
+        "physical_recall": 186
+      },
+      {
+        "half_life_s": 300.0,
+        "z": 5.0,
+        "key": 0.47619047619047616,
+        "precision": 1.0,
+        "physical_recall": 65
+      },
+      {
+        "half_life_s": 300.0,
+        "z": 6.0,
+        "key": 0.028436018957345974,
+        "precision": 1.0,
+        "physical_recall": 3
+      },
+      {
+        "half_life_s": 300.0,
+        "z": 8.0,
+        "key": 0.0,
+        "precision": 0.0,
+        "physical_recall": 0
+      },
+      {
+        "half_life_s": 300.0,
+        "z": 10.0,
+        "key": 0.0,
+        "precision": 0.0,
+        "physical_recall": 0
+      },
+      {
+        "half_life_s": 1800.0,
+        "z": 3.0,
+        "key": 0.976549534598456,
+        "precision": 0.9869706840390879,
+        "physical_recall": 201
+      },
+      {
+        "half_life_s": 1800.0,
+        "z": 4.0,
+        "key": 0.9814662434857568,
+        "precision": 0.992,
+        "physical_recall": 202
+      },
+      {
+        "half_life_s": 1800.0,
+        "z": 5.0,
+        "key": 0.9880874460007855,
+        "precision": 0.9955156950672646,
+        "physical_recall": 204
+      },
+      {
+        "half_life_s": 1800.0,
+        "z": 6.0,
+        "key": 0.9551300300783522,
+        "precision": 0.9950738916256158,
+        "physical_recall": 191
+      },
+      {
+        "half_life_s": 1800.0,
+        "z": 8.0,
+        "key": 0.4688644688644689,
+        "precision": 0.9846153846153847,
+        "physical_recall": 64
+      },
+      {
+        "half_life_s": 1800.0,
+        "z": 10.0,
+        "key": 0.01904761904761905,
+        "precision": 1.0,
+        "physical_recall": 2
+      }
+    ],
+    "iforest": [
+      {
+        "factor": 0.9,
+        "key": 0.5031675150914496,
+        "precision": 0.3606843575418994
+      },
+      {
+        "factor": 0.95,
+        "key": 0.7110933758978452,
+        "precision": 0.7363636363636363
+      },
+      {
+        "factor": 1.0,
+        "key": 0.49023730850105135,
+        "precision": 0.9795918367346939
+      },
+      {
+        "factor": 1.05,
+        "key": 0.35573122529644274,
+        "precision": 1.0
+      },
+      {
+        "factor": 1.1,
+        "key": 0.0,
+        "precision": 0.0
+      },
+      {
+        "factor": 1.2,
+        "key": 0.0,
+        "precision": 0.0
+      },
+      {
+        "factor": 1.3,
+        "key": 0.0,
+        "precision": 0.0
+      },
+      {
+        "factor": 1.5,
+        "key": 0.0,
+        "precision": 0.0
+      }
+    ]
+  },
+  "flatline_len": {
+    "pump-01": [
+      10,
+      10,
+      8,
+      24
+    ],
+    "motor-01": [
+      12,
+      10,
+      8,
+      30
+    ],
+    "conveyor-01": [
+      10,
+      8,
+      12,
+      26
+    ]
+  },
+  "test_counts": {
+    "hours": 168,
+    "faults": 863,
+    "bearing_wear": 233,
+    "overheat": 222,
+    "sensor_dropout": 190,
+    "stuck_value": 218
+  },
+  "test": [
+    {
+      "detector": "rules",
+      "alarms": 408,
+      "false_alarms": 0,
+      "precision": 1.0,
+      "recall": 0.4727694090382387,
+      "f1": 0.6420141620771046,
+      "false_alarms_per_machine_day": 0.0,
+      "chatter": 1.0,
+      "by_type": {
+        "bearing_wear": {
+          "faults": 233,
+          "detected": 0,
+          "recall": 0.0,
+          "ttd_median_s": null,
+          "ttd_p90_s": null,
+          "progress_median": null,
+          "signal_correct": null
+        },
+        "overheat": {
+          "faults": 222,
+          "detected": 0,
+          "recall": 0.0,
+          "ttd_median_s": null,
+          "ttd_p90_s": null,
+          "progress_median": null,
+          "signal_correct": null
+        },
+        "sensor_dropout": {
+          "faults": 190,
+          "detected": 190,
+          "recall": 1.0,
+          "ttd_median_s": 1.2,
+          "ttd_p90_s": 1.4,
+          "progress_median": 0.030931443467758023,
+          "signal_correct": 1.0
+        },
+        "stuck_value": {
+          "faults": 218,
+          "detected": 218,
+          "recall": 1.0,
+          "ttd_median_s": 5.9,
+          "ttd_p90_s": 13.8,
+          "progress_median": 0.09838151631694328,
+          "signal_correct": 1.0
+        }
+      }
+    },
+    {
+      "detector": "ewma",
+      "alarms": 478,
+      "false_alarms": 0,
+      "precision": 1.0,
+      "recall": 0.49942062572421786,
+      "f1": 0.6661514683153014,
+      "false_alarms_per_machine_day": 0.0,
+      "chatter": 1.1090487238979119,
+      "by_type": {
+        "bearing_wear": {
+          "faults": 233,
+          "detected": 233,
+          "recall": 1.0,
+          "ttd_median_s": 100.3,
+          "ttd_p90_s": 141.7,
+          "progress_median": 0.3237953313463885,
+          "signal_correct": 1.0
+        },
+        "overheat": {
+          "faults": 222,
+          "detected": 198,
+          "recall": 0.8918918918918919,
+          "ttd_median_s": 29.3,
+          "ttd_p90_s": 58.63,
+          "progress_median": 0.14078954788467452,
+          "signal_correct": 1.0
+        },
+        "sensor_dropout": {
+          "faults": 190,
+          "detected": 0,
+          "recall": 0.0,
+          "ttd_median_s": null,
+          "ttd_p90_s": null,
+          "progress_median": null,
+          "signal_correct": null
+        },
+        "stuck_value": {
+          "faults": 218,
+          "detected": 0,
+          "recall": 0.0,
+          "ttd_median_s": null,
+          "ttd_p90_s": null,
+          "progress_median": null,
+          "signal_correct": null
+        }
+      },
+      "bearing_vibration_multiplier_at_median_detection": 1.2580388242909095
+    },
+    {
+      "detector": "iforest",
+      "alarms": 2465,
+      "false_alarms": 718,
+      "precision": 0.7087221095334686,
+      "recall": 0.40903823870220163,
+      "f1": 0.5187058994720343,
+      "false_alarms_per_machine_day": 44.96810473030071,
+      "chatter": 4.949008498583569,
+      "by_type": {
+        "bearing_wear": {
+          "faults": 233,
+          "detected": 200,
+          "recall": 0.8583690987124464,
+          "ttd_median_s": 100.9,
+          "ttd_p90_s": 241.10999999999999,
+          "progress_median": 0.319269852423339,
+          "signal_correct": 0.825
+        },
+        "overheat": {
+          "faults": 222,
+          "detected": 120,
+          "recall": 0.5405405405405406,
+          "ttd_median_s": 49.7,
+          "ttd_p90_s": 117.26000000000003,
+          "progress_median": 0.23244850323098937,
+          "signal_correct": 0.975
+        },
+        "sensor_dropout": {
+          "faults": 190,
+          "detected": 0,
+          "recall": 0.0,
+          "ttd_median_s": null,
+          "ttd_p90_s": null,
+          "progress_median": null,
+          "signal_correct": null
+        },
+        "stuck_value": {
+          "faults": 218,
+          "detected": 33,
+          "recall": 0.15137614678899083,
+          "ttd_median_s": 42.5,
+          "ttd_p90_s": 89.26,
+          "progress_median": 0.4571816448557083,
+          "signal_correct": 0.21212121212121213
+        }
+      },
+      "bearing_vibration_multiplier_at_median_detection": 1.252439630481311
+    },
+    {
+      "detector": "rules+ewma",
+      "alarms": 861,
+      "false_alarms": 0,
+      "precision": 1.0,
+      "recall": 0.9652375434530707,
+      "f1": 0.9823113207547169,
+      "false_alarms_per_machine_day": 0.0,
+      "chatter": 1.0336134453781514,
+      "by_type": {
+        "bearing_wear": {
+          "faults": 233,
+          "detected": 233,
+          "recall": 1.0,
+          "ttd_median_s": 100.3,
+          "ttd_p90_s": 141.7,
+          "progress_median": 0.3237953313463885,
+          "signal_correct": 1.0
+        },
+        "overheat": {
+          "faults": 222,
+          "detected": 198,
+          "recall": 0.8918918918918919,
+          "ttd_median_s": 29.3,
+          "ttd_p90_s": 58.63,
+          "progress_median": 0.14078954788467452,
+          "signal_correct": 1.0
+        },
+        "sensor_dropout": {
+          "faults": 190,
+          "detected": 187,
+          "recall": 0.9842105263157894,
+          "ttd_median_s": 1.2,
+          "ttd_p90_s": 1.4,
+          "progress_median": 0.03122250290936959,
+          "signal_correct": 1.0
+        },
+        "stuck_value": {
+          "faults": 218,
+          "detected": 215,
+          "recall": 0.9862385321100917,
+          "ttd_median_s": 5.9,
+          "ttd_p90_s": 13.8,
+          "progress_median": 0.09881759634715644,
+          "signal_correct": 1.0
+        }
+      },
+      "bearing_vibration_multiplier_at_median_detection": 1.2580388242909095
+    },
+    {
+      "detector": "rules+iforest",
+      "alarms": 2857,
+      "false_alarms": 716,
+      "precision": 0.7493874693734687,
+      "recall": 0.8389339513325609,
+      "f1": 0.7916364818414816,
+      "false_alarms_per_machine_day": 44.842845385648054,
+      "chatter": 2.957182320441989,
+      "by_type": {
+        "bearing_wear": {
+          "faults": 233,
+          "detected": 200,
+          "recall": 0.8583690987124464,
+          "ttd_median_s": 100.9,
+          "ttd_p90_s": 241.10999999999999,
+          "progress_median": 0.319269852423339,
+          "signal_correct": 0.825
+        },
+        "overheat": {
+          "faults": 222,
+          "detected": 120,
+          "recall": 0.5405405405405406,
+          "ttd_median_s": 49.7,
+          "ttd_p90_s": 117.26000000000003,
+          "progress_median": 0.23244850323098937,
+          "signal_correct": 0.975
+        },
+        "sensor_dropout": {
+          "faults": 190,
+          "detected": 187,
+          "recall": 0.9842105263157894,
+          "ttd_median_s": 1.2,
+          "ttd_p90_s": 1.4,
+          "progress_median": 0.03064038402614646,
+          "signal_correct": 1.0
+        },
+        "stuck_value": {
+          "faults": 218,
+          "detected": 217,
+          "recall": 0.9954128440366973,
+          "ttd_median_s": 5.9,
+          "ttd_p90_s": 13.8,
+          "progress_median": 0.09786132235111827,
+          "signal_correct": 0.9815668202764977
+        }
+      },
+      "bearing_vibration_multiplier_at_median_detection": 1.252439630481311
+    }
+  ],
+  "runtime_s": 209.1
+}

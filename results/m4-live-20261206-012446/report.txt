@@ -1,0 +1,5 @@
+rules       precision 1.000 recall 0.111 false alarms 0 bearing_wear=0/5(ttd None) overheat=0/2(ttd None) sensor_dropout=1/2(ttd 1.196)
+ewma        precision 1.000 recall 0.667 false alarms 0 bearing_wear=5/5(ttd 124.901) overheat=1/2(ttd 9.002) sensor_dropout=0/2(ttd None)
+rules+ewma  precision 1.000 recall 0.778 false alarms 0 bearing_wear=5/5(ttd 124.901) overheat=1/2(ttd 9.002) sensor_dropout=1/2(ttd 1.196)
+{"faults": 9, "bearing_wear": 5, "overheat": 2, "sensor_dropout": 2, "stuck_value": 0}
+largest sample gap: 473.9 s

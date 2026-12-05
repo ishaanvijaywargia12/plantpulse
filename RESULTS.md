@@ -167,8 +167,91 @@ climbing), motor-01 bearing wear (vibration rising through the ISO 10816 zones) 
 conveyor-01 sensor dropout (gap in the line; 40.3% bad samples in the table). **Pipeline
 health** showed 3 devices up and collector-acked equal to ingest-inserted at 6/s.
 
+## M4 — 2026-12-06
+
+### Tests
+- `make test-detect`: 18 passed: rules, EWMA, Isolation Forest, alarm events and scoring.
+  Every detector and the event builder are also checked to give identical output whether data
+  arrives in one piece or in chunks, so offline scores apply to the live service.
+- `make test-sim`: 16 passed (adds the offline generator and the runtime fault switch).
+
+### Offline evaluation (`make eval`; `results/m4/report.{md,json}`)
+Data comes from the simulator's own models, run faster than real time, sampled at 2 Hz and
+quantised like the registers. Faults arrive per machine as a Poisson process (mean 30 min idle).
+- Train: 24 h healthy (seed 11).
+- Validation: 72 h (seed 22), used to choose thresholds.
+- Test: 168 h × 3 machines (seed 44), 904 faults: bearing_wear 239, overheat 222,
+  sensor_dropout 214, stuck_value 229.
+- Chosen on validation: EWMA half-life 1800 s, z > 6; Isolation Forest factor 0.95 × the
+  training maximum. Debounce 3 samples, hold 30 s. The run takes about 3 minutes.
+
+| Detector | Precision | Recall | False alarms / machine-day | Bearing wear: recall · TTD p50 / p90 | Overheat | Sensor dropout | Stuck value |
+|---|---|---|---|---|---|---|---|
+| rules | 100% | 49.0% | 0 | – | – | 100% · 1.2 / 1.4 s | 100% · 5.8 / 13.7 s |
+| EWMA | 100% | 49.2% | 0 | 100% · 107 / 150 s | 92.8% · 25 / 44 s | – | – |
+| Isolation Forest | 69.6% | 39.7% | 48.4 | 81.2% · 88 / 248 s | 55.0% · 46 / 141 s | – | 18.8% · 37 / 80 s |
+| **rules + EWMA (deployed)** | **100%** | **98.2%** | **0** | **100% · 107 / 150 s** | **92.8% · 25 / 44 s** | **100% · 1.2 / 1.4 s** | **100% · 5.8 / 13.7 s** |
+| rules + Isolation Forest | 74.1% | 84.0% | 48.4 | 81.2% | 55.0% | 100% | 100% |
+
+- **Definitions** (`detect/plantdetect/scoring.py`):
+  - Detected means an alarm was raised during the fault. TTD is raise time minus fault start.
+  - Precision counts an alarm as true if it was raised during a fault or its after-effect
+    window: 3 thermal time constants for physical faults, 10 s for sensor faults.
+  - False alarms are counted per machine-day of healthy time.
+- **The 16 "missed" overheats all started while a temperature alarm from the previous
+  fault's recovery tail was still open** on that machine. The operator was already alarmed
+  on that signal, but the scoring rule (fixed before scoring) counts it as missed.
+- **Bearing wear is caught at a median of 35% of the way into the fault.** By the simulator's
+  own formula, that is a vibration multiplier of about 1.30×.
+- Blamed signal: correct for 100% of rules and EWMA detections. Isolation Forest blamed the
+  right signal for 85% of bearing-wear and 96% of overheat detections.
+- **Isolation Forest loses because its scores saturate.** A bearing at 3–4× vibration scored
+  below the healthy maximum: a point beyond the training range is isolated no faster than the
+  most extreme training point. Catching faults therefore needs a threshold below the healthy
+  maximum, which costs about 48 false alarms per machine-day. See `docs/design/detection.md`.
+- **Caveat:** simulated noise is Gaussian and load profiles are simple. Zero false alarms in a
+  simulated week is not a claim about a real plant.
+
+#### How the numbers changed during development
+| Stage | What was found | Effect |
+|---|---|---|
+| First run | `rolling_mean` used a plain cumulative sum, so one NULL poisoned every later row and Isolation Forest stopped deciding after a machine's first dropout. Caught by a unit test. | IF validation F1 0.06 → 0.71 |
+| Test split seed 33 | Combining detectors merged same-signal alarms, losing a bad-sensor alarm inside an open value alarm | rules + EWMA dropouts 98.4% → 100% |
+| Test split seed 33 | EWMA variance creep: thermal recovery tails learned as normal; motor-01 overheats (+17–22 °C) scored z 3.1–4.7 (9 genuine misses). In synthetic tests (true sd 0.05), Huber clipping at 3 sd did not help (learned sd 0.084 with and without it). A 900 s learning holdoff after alarms did (repeated recovery tails: 0.068 without, 0.051 with). | overheat recall 89.2% → 92.8%; no genuine misses |
+
+The seed 33 split was used for this diagnosis, so it was retired and the reported numbers come
+from a fresh split (seed 44). Its report is kept in `results/m4/dev-seed33/`.
+
+### Live end-to-end check (`make detect-live`; `results/m4-live-20261206-012446/`)
+This uses the full pipeline: simulator → Modbus → collector → MQTT → ingest → TimescaleDB →
+detect service → `anomalies` table. Alarms were scored against the simulator's ground truth
+with the same scoring code as the offline run. Random faults ran for 30 min (mean 300 s idle
+per machine), then the run waited for running faults to finish: 37.9 min scored.
+
+| Detector | Faults | Precision | Recall | False alarms | Bearing wear | Overheat | Sensor dropout |
+|---|---|---|---|---|---|---|---|
+| rules + EWMA (deployed) | 9 | 100% (8 alarms) | 7/9 | 0 | 5/5 · TTD p50 125 s | 1/2 · 9 s | 1/2 · 1.2 s |
+
+- **The sample is small.** Nine faults, and the random draw included no stuck values. The
+  check shows the live path produces the offline behaviour; the offline test week is the
+  measurement.
+- **Both misses had an alarm already open on that signal**, the same case as the offline
+  overheat misses:
+  - A pump-01 dropout started 7.8 s after the previous one ended, inside the 30 s hold of
+    its alarm.
+  - A pump-01 overheat started while the temperature alarm from the previous overheat's
+    recovery was still open.
+- **The Mac slept during the run.** The lid was closed from 02:11:16 to 02:19:12 IST
+  (`pmset` log: clamshell sleep, on battery). The Docker VM froze, leaving a 473.9 s gap in
+  telemetry on all three machines. The plant's physics paused with it, but the fault
+  scheduler's wall clock did not, so the pump's cooling time before the second overheat
+  shrank by about 8 minutes.
+  - At the fault's start the pump was still about +3.7 °C above baseline, so its alarm was
+    still open.
+  - The detect service resumed after the gap with no false alarm.
+  - The script now prints the largest sample gap, so a future run flags this itself.
+
 ## Not yet measured
 - Collector saturation above 80k msgs/s (needs more devices than one collector process can open)
 - Ingest saturation throughput (only catch-up after an outage is measured)
-- Detection precision / recall / time-to-detect (M4)
 - Copilot answer quality (M5)

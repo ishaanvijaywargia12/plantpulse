@@ -1,0 +1,7 @@
+# Only the detect image builds from the repo root (it needs the simulator models to train
+# on). Allow-list what it uses; everything else, including .env, stays out of the context.
+*
+!sim/plantsim
+!detect
+**/__pycache__
+**/.pytest_cache

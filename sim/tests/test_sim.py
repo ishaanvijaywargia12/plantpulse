@@ -149,3 +149,49 @@ def test_percentile_nearest_rank():
     assert percentile(xs, 50) == 50
     assert percentile(xs, 99) == 99
     assert percentile([5], 99) == 5
+
+
+# ---- offline dataset generator (M4) ------------------------------------------------------
+
+def test_offline_generator_is_deterministic_and_samples_at_the_poll_rate():
+    from plantsim.offline import generate
+
+    a = generate(0.25, seed=5, mean_fault_interval_s=120)
+    b = generate(0.25, seed=5, mean_fault_interval_s=120)
+    assert a.samples == b.samples and a.ground_truth == b.ground_truth
+    pump = [ts for ts, m, _ in a.samples if m == "pump-01"]
+    assert len(pump) == 0.25 * 3600 * 2  # 2 Hz
+    assert {b2 - b1 for b1, b2 in zip(pump, pump[1:])} == {500}
+
+
+def test_offline_values_carry_register_quantisation_and_null_for_dropout():
+    from plantsim.offline import generate
+
+    ds = generate(0.5, seed=7, mean_fault_interval_s=60)
+    for _, _, v in ds.samples[:2000]:
+        if v["speed_rpm"] is not None:
+            assert v["speed_rpm"] == int(v["speed_rpm"])
+        if v["temperature_c"] is not None:
+            assert round(v["temperature_c"] * 100) == pytest.approx(v["temperature_c"] * 100)
+    drops = [f for f in ds.faults() if f["type"] == "sensor_dropout"]
+    assert drops, "seed 7 should produce a dropout in 30 min at a 60 s mean interval"
+    f = drops[0]
+    inside = [v[f["signal"]] for ts, m, v in ds.samples
+              if m == f["machine"] and f["start_ts_ms"] < ts < f["end_ts_ms"]]
+    assert inside and all(x is None for x in inside)
+
+
+def test_random_faults_can_be_switched_on_and_off_at_runtime():
+    inj = FaultInjector(MACHINES, GroundTruthLog(io.StringIO()), random.Random(1), None)
+    for t in range(1000):
+        inj.maybe_start_random(t * 100, 0.1)
+    assert inj.active() == []                     # off by default here
+    inj.set_mean_interval(1.0)                    # very frequent
+    for t in range(1000, 1100):
+        inj.maybe_start_random(t * 100, 0.1)
+    assert len(inj.active()) == len(MACHINES)
+    inj.set_mean_interval(0)                      # 0 switches them off again
+    inj.expire(10**12)
+    for t in range(2000, 3000):
+        inj.maybe_start_random(t * 100, 0.1)
+    assert inj.active() == []

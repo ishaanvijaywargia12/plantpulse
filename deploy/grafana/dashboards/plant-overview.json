@@ -34,6 +34,30 @@
       }
     ]
   },
+  "annotations": {
+    "list": [
+      {
+        "name": "Alarms",
+        "enable": true,
+        "iconColor": "red",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "timescaledb"
+        },
+        "target": {
+          "refId": "Anno",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT raised_at AS time, coalesce(ended_at, now()) AS timeend,\n  machine || ': ' || signal || ' (' || detector || ')' AS text,\n  detector AS tags\nFROM anomalies\nWHERE $__timeFilter(raised_at) AND machine IN ($machine)"
+        }
+      }
+    ]
+  },
   "panels": [
     {
       "id": 1,
@@ -272,6 +296,34 @@
           "rawQuery": true,
           "editorMode": "code",
           "rawSql": "SELECT machine,\n  max(time) AS last_sample,\n  count(*) AS readings,\n  round(100.0 * count(*) FILTER (WHERE temperature_c IS NULL OR vibration_mm_s IS NULL\n        OR current_a IS NULL OR speed_rpm IS NULL) / count(*), 2) AS pct_with_bad_sensor,\n  round((percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM ingested_at - time)) * 1000)::numeric, 1) AS sample_to_db_p50_ms,\n  round((percentile_cont(0.99) WITHIN GROUP (ORDER BY extract(epoch FROM ingested_at - time)) * 1000)::numeric, 1) AS sample_to_db_p99_ms\nFROM telemetry\nWHERE $__timeFilter(time) AND machine IN ($machine)\nGROUP BY machine ORDER BY machine"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Alarms (detect service)",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "timescaledb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "timescaledb"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT raised_at, machine, signal, detector,\n  CASE WHEN ended_at IS NULL THEN 'OPEN' ELSE 'cleared' END AS state,\n  round(extract(epoch FROM coalesce(ended_at, now()) - started_at)) AS duration_s,\n  round(peak_score::numeric, 1) AS peak_score\nFROM anomalies\nWHERE $__timeFilter(raised_at) AND machine IN ($machine)\nORDER BY raised_at DESC LIMIT 200"
         }
       ]
     }

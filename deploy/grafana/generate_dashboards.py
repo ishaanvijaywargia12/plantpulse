@@ -36,6 +36,15 @@ plant = {
     "uid": "plantpulse-plant", "title": "PlantPulse — Plant overview", "tags": ["plantpulse"],
     "timezone": "browser", "schemaVersion": 39, "refresh": "5s", "time": {"from": "now-15m", "to": "now"},
     "templating": {"list": [machine_var]},
+    # Alarms from the detect service, drawn as shaded regions on every time-series panel.
+    "annotations": {"list": [{
+        "name": "Alarms", "enable": True, "iconColor": "red", "datasource": TS,
+        "target": {"refId": "Anno", "datasource": TS, "format": "table", "rawQuery": True,
+                   "editorMode": "code",
+                   "rawSql": ("SELECT raised_at AS time, coalesce(ended_at, now()) AS timeend,\n"
+                              "  machine || ': ' || signal || ' (' || detector || ')' AS text,\n"
+                              "  detector AS tags\n"
+                              "FROM anomalies\nWHERE $__timeFilter(raised_at) AND machine IN ($machine)")}}]},
     "panels": [
         sql_ts(1, "Temperature", "temperature_c", "celsius", grid(0)),
         sql_ts(2, "Vibration velocity RMS (ISO 10816 zones)", "vibration_mm_s", "suffix: mm/s", grid(1), iso),
@@ -52,6 +61,15 @@ plant = {
                        "  round((percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM ingested_at - time)) * 1000)::numeric, 1) AS sample_to_db_p50_ms,\n"
                        "  round((percentile_cont(0.99) WITHIN GROUP (ORDER BY extract(epoch FROM ingested_at - time)) * 1000)::numeric, 1) AS sample_to_db_p99_ms\n"
                        "FROM telemetry\nWHERE $__timeFilter(time) AND machine IN ($machine)\nGROUP BY machine ORDER BY machine")}]},
+        {"id": 6, "type": "table", "title": "Alarms (detect service)", "datasource": TS,
+         "gridPos": {"x": 0, "y": 23, "w": 24, "h": 8},
+         "targets": [{"refId": "A", "datasource": TS, "format": "table", "rawQuery": True, "editorMode": "code",
+            "rawSql": ("SELECT raised_at, machine, signal, detector,\n"
+                       "  CASE WHEN ended_at IS NULL THEN 'OPEN' ELSE 'cleared' END AS state,\n"
+                       "  round(extract(epoch FROM coalesce(ended_at, now()) - started_at)) AS duration_s,\n"
+                       "  round(peak_score::numeric, 1) AS peak_score\n"
+                       "FROM anomalies\nWHERE $__timeFilter(raised_at) AND machine IN ($machine)\n"
+                       "ORDER BY raised_at DESC LIMIT 200")}]},
     ],
 }
 
@@ -109,6 +127,10 @@ pipeline = {
             ("rate(plantpulse_poll_overruns_total[1m])", "poll overruns/s"),
             ("rate(plantingest_db_errors_total[1m])", "db write errors/s"),
             ("rate(plantingest_messages_invalid_total[1m])", "invalid messages/s")], "short", grid(5, y0=4)),
+        prom_ts(13, "Anomaly detection", [
+            ("sum by (detector) (plantdetect_alarms_open)", "open alarms {{detector}}"),
+            ("sum by (detector) (increase(plantdetect_alarms_raised_total[5m]))", "raised in 5 min {{detector}}"),
+            ("plantdetect_lag_seconds", "lag s (now - newest sample)")], "short", grid(6, y0=4)),
     ],
 }
 for name, d in (("plant-overview.json", plant), ("pipeline-health.json", pipeline)):

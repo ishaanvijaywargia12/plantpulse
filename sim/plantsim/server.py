@@ -4,6 +4,7 @@ small HTTP API for manual fault injection.
     GET  /faults          -> active faults
     POST /faults          {"machine": "pump-01", "type": "overheat", "duration_s": 120,
                            "signal": "current_a" (sensor faults only, optional)}
+    POST /random_faults   {"mean_interval_s": 300} turns random faults on; 0 turns them off
     GET  /healthz         -> ok
 
 Configuration (environment variables):
@@ -20,7 +21,6 @@ import asyncio
 import json
 import logging
 import os
-import random
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,7 +34,7 @@ from pymodbus.datastore import (
 from pymodbus.server import ModbusTcpServer
 
 from .faults import FaultInjector, GroundTruthLog
-from .machines import DEFAULT_MACHINES, MachineModel
+from .plant import Plant
 from .registers import BLOCK_SIZE, encode_block
 
 log = logging.getLogger("plantsim")
@@ -65,6 +65,17 @@ def make_http_handler(injector: FaultInjector):
                 self._send(404, {"error": "not found"})
 
         def do_POST(self) -> None:  # noqa: N802
+            if self.path == "/random_faults":
+                # {"mean_interval_s": 300} turns random faults on; 0 turns them off.
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    interval = float(json.loads(self.rfile.read(length) or b"{}")["mean_interval_s"])
+                except (KeyError, ValueError, json.JSONDecodeError) as exc:
+                    self._send(400, {"error": str(exc)})
+                    return
+                injector.set_mean_interval(interval or None)
+                self._send(200, {"mean_interval_s": interval})
+                return
             if self.path != "/faults":
                 self._send(404, {"error": "not found"})
                 return
@@ -98,11 +109,8 @@ async def run() -> None:
     gt_path = Path(os.environ.get("GROUND_TRUTH_PATH", "/data/ground_truth.jsonl"))
     http_port = int(os.environ.get("HTTP_PORT", "8080"))
 
-    rng = random.Random(seed)
-    models = [MachineModel(spec, random.Random(rng.random())) for spec in DEFAULT_MACHINES]
-    injector = FaultInjector(
-        [m.spec.name for m in models], GroundTruthLog.open(gt_path), rng, mean_interval
-    )
+    plant = Plant(GroundTruthLog.open(gt_path), seed, mean_interval)
+    models, injector = plant.models, plant.injector
 
     # One Modbus server (one "PLC") per machine, each with its own register block.
     # pymodbus contexts add 1 to the protocol address internally; reads and writes both go
@@ -129,12 +137,7 @@ async def run() -> None:
     while True:
         ts = now_ms()
         t_s = time.monotonic() - t0
-        injector.expire(ts)
-        injector.maybe_start_random(ts, dt)
-        for m in models:
-            name = m.spec.name
-            true_values = m.step(t_s, dt, injector.physics_effects(name, ts))
-            reported = injector.apply_sensor_faults(name, true_values)
+        for name, reported in plant.step(ts, t_s, dt).items():
             # One setValues call writes the whole block, so a poll never sees half an update.
             contexts[name].setValues(FC_HOLDING, 0, encode_block(ts, counter, reported))
         counter += 1

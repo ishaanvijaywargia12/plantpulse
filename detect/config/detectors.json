@@ -1,0 +1,8 @@
+{
+  "ewma_half_life_s": 1800.0,
+  "ewma_z": 6.0,
+  "iforest_factor": 0.95,
+  "debounce_k": 3,
+  "clear_s": 30.0,
+  "warmup_s": 600
+}

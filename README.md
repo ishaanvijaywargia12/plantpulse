@@ -1,15 +1,17 @@
 # PlantPulse
 
 Industrial-IoT telemetry with an AI maintenance copilot: a simulated plant on Modbus TCP, a
-C++20 edge collector publishing over MQTT, an ingest service writing to TimescaleDB, and
-Grafana dashboards. Anomaly detection and an LLM copilot come in later milestones. See [PLAN.md](PLAN.md).
+C++20 edge collector publishing over MQTT, an ingest service writing to TimescaleDB, Grafana
+dashboards, and anomaly detection scored against fault ground truth. An LLM copilot comes next. See [PLAN.md](PLAN.md).
 
 Needs only Docker.
 
 ```bash
-make test     # simulator + ingest pytest, collector GoogleTest (ASan/UBSan and TSan builds)
+make test     # simulator, ingest, detect pytest; collector GoogleTest (ASan/UBSan and TSan builds)
 make m1       # tests, start the stack, run the end-to-end MQTT probe
 make m3       # tests, stack, DB integration test, sample→DB latency report
+make eval     # anomaly detectors: train, tune on validation, score on a 7-day test set (~3 min)
+make detect-live     # random faults in the live plant for 30 min, alarms scored (~1 h)
 make fault M=pump-01 T=bearing_wear D=300   # inject a fault (types: bearing_wear, overheat, sensor_dropout, stuck_value)
 make metrics  # collector's Prometheus metrics (also at http://localhost:9464/metrics)
 make outage   # stop the broker for 30 s under load; prove zero loss (store-and-forward)
@@ -30,7 +32,7 @@ to a git-ignored `.env`.
 | http://localhost:9090 | Prometheus |
 | http://localhost:9464/metrics | Collector metrics (ingest exports on :9465 inside the network) |
 | `localhost:5433` | TimescaleDB |
-| http://localhost:18080 | Fault API (`SIM_API_PORT`) |
+| http://localhost:18080 | Fault API (`SIM_API_PORT`): `POST /faults`, `POST /random_faults` |
 | `localhost:1883` | MQTT (`MQTT_HOST_PORT`) |
 
 Poll rate: `POLL_INTERVAL_MS=100 make up`.
@@ -41,5 +43,5 @@ Watch the raw telemetry:
 docker compose exec mosquitto mosquitto_sub -t 'plantpulse/#' -v
 ```
 
-- Design notes: [simulator](docs/design/simulator.md), [collector](docs/design/collector.md), [storage and dashboards](docs/design/pipeline.md)
+- Design notes: [simulator](docs/design/simulator.md), [collector](docs/design/collector.md), [storage and dashboards](docs/design/pipeline.md), [anomaly detection](docs/design/detection.md)
 - Measured numbers: [RESULTS.md](RESULTS.md); raw outputs in `results/`
