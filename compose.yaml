@@ -49,7 +49,67 @@ services:
     restart: unless-stopped
     stop_grace_period: 10s
 
+  timescaledb:
+    image: timescale/timescaledb:2.32.2-pg17-oss   # OSS build: Apache-2.0 features only
+    # TimescaleDB phones home usage telemetry by default; keep the data local.
+    command: ["postgres", "-c", "timescaledb.telemetry_level=off"]
+    environment:
+      POSTGRES_DB: plantpulse
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?run scripts/init_env.sh}"
+      INGEST_DB_PASSWORD: "${INGEST_DB_PASSWORD:?run scripts/init_env.sh}"
+      GRAFANA_DB_PASSWORD: "${GRAFANA_DB_PASSWORD:?run scripts/init_env.sh}"
+    volumes:
+      - ./deploy/timescaledb:/docker-entrypoint-initdb.d:ro
+      - pg-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${PG_HOST_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d plantpulse"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  ingest:
+    build: ./ingest
+    image: plantpulse/ingest:dev
+    environment:
+      DB_HOST: timescaledb
+      DB_USER: ingest
+      DB_PASSWORD: "${INGEST_DB_PASSWORD:?run scripts/init_env.sh}"
+      MQTT_HOST: mosquitto
+      BATCH_MAX_WAIT_MS: "${BATCH_MAX_WAIT_MS:-20}"
+    depends_on:
+      timescaledb: { condition: service_healthy }
+      mosquitto: { condition: service_healthy }
+    restart: unless-stopped
+    stop_grace_period: 10s
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:${PROMETHEUS_HOST_PORT:-9090}:9090"
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:?run scripts/init_env.sh}"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"        # local demo: dashboards viewable without login
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/plant-overview.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GRAFANA_DB_PASSWORD: "${GRAFANA_DB_PASSWORD:?run scripts/init_env.sh}"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:${GRAFANA_HOST_PORT:-3000}:3000"
+    depends_on:
+      timescaledb: { condition: service_healthy }
+
 volumes:
   sim-data:
+  pg-data:
   mosquitto-data:
   collector-buffer:

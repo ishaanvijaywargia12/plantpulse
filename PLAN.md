@@ -48,7 +48,7 @@ Each milestone runs with one command and has tests. Status is updated as work la
 | M1 | **Simulated plant + C++ collector → MQTT.** 3 machines on Modbus TCP, fault injector with ground truth, collector with thread pool, GoogleTest suite, Compose stack | `make m1` brings the stack up and a probe confirms all 3 machines arrive on MQTT with valid payloads | **done** (2026-12-05) |
 | M2 | **Collector hardening.** Disk-backed store-and-forward, Prometheus `/metrics`, reconnect and backoff, broker-outage test, throughput benchmark | Outage test shows zero loss across a broker restart; benchmark numbers recorded | **done** (2026-12-05) |
 | M2b | **OPC UA** (optional). OPC UA server in the simulator, plus an OPC UA client in the collector (open62541, MPL-2.0) behind the same `RegisterReader`-style interface | One machine is readable over OPC UA end to end | stretch |
-| M3 | **Pipeline.** Ingest service MQTT → TimescaleDB hypertable (batched); Grafana dashboards provisioned as code | Dashboards show live data; p50/p99 sample→DB latency measured | planned |
+| M3 | **Pipeline.** Ingest service MQTT → TimescaleDB hypertable (batched); Grafana dashboards provisioned as code | Dashboards show live data; p50/p99 sample→DB latency measured | **done** (2026-12-05) |
 | M4 | **Anomaly detection.** EWMA / rolling z-score baseline, then Isolation Forest; scored against injected-fault ground truth | Precision, recall and time-to-detect reported per fault type | planned |
 | M5 | **AI maintenance copilot.** Hand-written tool-calling loop, RAG over manuals and maintenance notes written for this repo, citations | Scored on a small labelled set of anomaly scenarios | planned |
 | M6 | **Deploy + CI.** k3d cluster, manifests or Helm, Prometheus/OpenTelemetry, GitHub Actions (C++ build + tests + smoke test) | `make k8s-up` works; CI green | planned |
@@ -94,7 +94,13 @@ machine it ran on.
 | paho-mqtt 2.2 (PyPI) | MQTT probe / test tooling | EPL-2.0 or BSD-3-Clause | |
 | prometheus-cpp 1.3.0 (+ bundled civetweb) | `/metrics` endpoint | MIT (both) | Not packaged in Ubuntu 24.04; FetchContent of the release tarball pinned by SHA-256; repo active (last push Sep 2026) |
 | open62541 (M2b) | OPC UA | MPL-2.0 | To vet the version when M2b starts |
-| TimescaleDB (M3) | Time-series DB | Apache-2.0 (core) / TSL (some features) | Use only Apache-2.0 features or note TSL |
+| TimescaleDB 2.32.2, `-oss` image (M3) | Time-series DB | Apache-2.0 | OSS build contains only Apache-2.0 code; TSL features (compression, continuous aggregates, policies) deliberately unused. Usage telemetry turned off |
+| PostgreSQL 17 (in that image) | Database | PostgreSQL Licence | |
+| Grafana 13.3.2 (Docker image) | Dashboards | AGPL-3.0 | Run unmodified as a separate service; only provisioning files are ours, so no AGPL obligation reaches this repo's code |
+| Prometheus v3.16.0 (Docker image) | Metrics scraping | Apache-2.0 | |
+| psycopg 3.3.9 (PyPI) | PostgreSQL driver for ingest | LGPL-3.0 | Used as an unmodified library |
+| prometheus-client 0.26.0 (PyPI) | Ingest `/metrics` | Apache-2.0 | |
+| paho-mqtt 2.2.0 in ingest | MQTT v5 client, manual acks | EPL-2.0 or BSD-3-Clause | |
 | NASA IMS bearing dataset (M4) | Shape of bearing-wear trend | **Unclear, not used** | Checked 2026-12-05: the [data.gov record](https://catalog.data.gov/dataset/ims-bearings) lists it as a U.S. government work, but NASA's [resource page](https://data.nasa.gov/dataset/ims-bearings) says "other license specified", and the data came from the Univ. of Cincinnati IMS centre (Rexnord-supported). Not bundled or derived from until clarified; vibration stays synthetic (exponential degradation, the shape run-to-failure studies report) |
 
 ## Repository layout
@@ -102,7 +108,8 @@ machine it ran on.
 ```
 sim/            plant simulator (Python): machine models, fault injector, Modbus servers
 collector/      C++20 edge collector: src/, tests/ (GoogleTest), config/, Dockerfile
-deploy/         Compose config for broker and stack (k8s manifests in M6)
+ingest/         MQTT → TimescaleDB ingest service (Python), tests/
+deploy/         broker, TimescaleDB schema, Prometheus and Grafana provisioning (k8s manifests in M6)
 tools/          probes and benchmark scripts
 docs/design/    one short design note per component
 RESULTS.md      measured numbers only

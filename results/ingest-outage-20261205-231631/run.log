@@ -1,0 +1,18 @@
+== collector run boot_id=1796492801858, 300 msgs/s; stopping ingest for 120 s
+== starting ingest
+== caught up; stopping collector and letting ingest drain
+INGEST OUTAGE TEST PASSED
+{
+  "poll_interval_ms": 10,
+  "offered_msgs_per_s": 300,
+  "ingest_outage_s": 120,
+  "catch_up_s": 2.26,
+  "rows_written_during_catch_up": 36765,
+  "catch_up_rows_per_s": 16275,
+  "collector_polls_ok": 40008,
+  "rows_in_db_for_run": 40008,
+  "seq_gaps": 0,
+  "every_machine_starts_at_seq_0": true,
+  "duplicates_skipped_by_ingest": 0,
+  "zero_loss": true
+}

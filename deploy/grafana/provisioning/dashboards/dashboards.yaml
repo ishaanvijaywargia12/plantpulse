@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: plantpulse
+    folder: PlantPulse
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false         # dashboards are code: edit the JSON in the repo
+    options:
+      path: /var/lib/grafana/dashboards

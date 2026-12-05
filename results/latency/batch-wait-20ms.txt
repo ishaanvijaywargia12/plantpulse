@@ -1,0 +1,9 @@
+BATCH_MAX_WAIT_MS=20, poll 500 ms, 3 machines (6 msgs/s)
+Window: 3 minutes (rows written in that window)
+                    stage                     | rows | p50_ms | p99_ms | max_ms 
+----------------------------------------------+------+--------+--------+--------
+ PLC sample -> row in DB                      | 1080 |   57.9 |   72.6 |  121.3
+ PLC sample -> collector                      | 1080 |    7.0 |   12.0 |   23.0
+ collector -> row in DB (MQTT + ingest batch) | 1080 |   51.2 |   63.3 |  107.1
+(3 rows)
+

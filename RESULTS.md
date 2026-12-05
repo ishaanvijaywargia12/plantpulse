@@ -105,8 +105,70 @@ What the numbers show:
 - Poll round-trip p50 and p99 both fall in the lowest histogram bucket (≤ 0.5 ms) in every
   case, so finer buckets are needed to resolve them.
 
+## M3 — 2026-12-05
+
+Same machine as M1/M2 (Docker Desktop on macOS). Stack: Mosquitto → ingest (Python) →
+TimescaleDB 2.32.2 (OSS) → Grafana 13.3.2.
+
+### Tests
+- `make test-ingest`: 16 passed, 1 skipped (the DB integration test, which needs a database).
+- `make test-ingest-db`: the integration test against the running TimescaleDB passed (batch
+  insert, `NULL` for bad-quality signals, re-inserting the same batch adds 0 rows).
+
+### Sample → DB latency (`scripts/latency_report.sh`)
+Plant rate: 3 machines polled every 500 ms (6 msgs/s), 1,080 rows per 3-minute window.
+Columns are p50 / p99 in ms. "Sample" is the PLC timestamp in the registers, "collector" is
+when the Modbus response arrived, and "in DB" is `clock_timestamp()` at insert. Raw outputs
+are in `results/latency/`.
+
+| Broker `TCP_NODELAY` | Batch wait | PLC sample → row in DB | collector → row in DB | Ingest flushes/s |
+|---|---|---|---|---|
+| off (Mosquitto default) | 200 ms | 214.5 / 229.3 | 208.2 / 218.0 | – |
+| off | 50 ms | 65.3 / 74.2 | 58.2 / 65.2 | – |
+| off | 20 ms | 57.9 / 72.6 | 51.2 / 63.3 | 3.98 |
+| **on** | 50 ms | 65.0 / 73.4 | 58.0 / 64.6 | – |
+| **on (shipped)** | **20 ms (shipped)** | **34.1 / 43.8** | **27.0 / 34.9** | 2.00 |
+
+- PLC sample → collector was 6–7 ms p50 in all five runs. It is data age: the phase between
+  the simulator's 100 ms tick and the poll schedule, fixed for one collector run. After a later
+  collector restart (`make m3`, 45 s window) it was 32 ms p50, so sample→DB was 60.9 / 69.8 ms
+  while collector→DB stayed 28.1 / 36.3 ms. Collector→DB is therefore the figure that
+  reflects the pipeline.
+- At plant rate, batches never fill, so latency is the batch timer plus a few ms. Ingest's
+  database write takes p50 1.9 ms and p99 6.7 ms (from the `plantingest_flush_seconds`
+  histogram, 20 ms run with Nagle on).
+- **Nagle's algorithm** explains the 20 ms row with `TCP_NODELAY` off: 4 flushes/s for
+  2 poll ticks/s means each tick's 3 messages arrived in two bursts. Ingest acks only after
+  commit, so the broker's later small packets waited for a delayed TCP ACK. Turning on
+  `set_tcp_nodelay` in Mosquitto cut collector→DB p50 from 51 to 27 ms. The MQTT hop alone
+  (collector → a probe that acks at once) measured p50 1 ms, p99 2 ms in the same session.
+  See `docs/design/pipeline.md`.
+
+### Ingest outage (`make ingest-outage`)
+The collector polled every 10 ms (300 msgs/s offered). Ingest was stopped for 120 s while the
+broker queued for its persistent session, then restarted. Output is in
+`results/ingest-outage-20261205-231631/`.
+
+| Metric | Value |
+|--------|-------|
+| Collector readings (`polls_ok`, from its shutdown log) | 40,008 |
+| Rows in TimescaleDB for that collector run | 40,008 |
+| Sequence gaps / every machine starts at seq 0 | 0 / yes |
+| Duplicates skipped by `ON CONFLICT` | 0 |
+| Backlog written after restart | 36,765 rows in 2.26 s |
+| Catch-up rate | ≥ 16,275 rows/s (lower bound: the 2.26 s includes `docker compose start` and 0.25 s polling) |
+
+This measures catch-up, not ingest saturation. A dedicated ingest benchmark is not done yet.
+
+### Dashboards
+Both provisioned dashboards were rendered in headless Chrome inside the Docker network.
+**Plant overview** showed injected faults as they happened: pump-01 overheat (temperature
+climbing), motor-01 bearing wear (vibration rising through the ISO 10816 zones) and a
+conveyor-01 sensor dropout (gap in the line; 40.3% bad samples in the table). **Pipeline
+health** showed 3 devices up and collector-acked equal to ingest-inserted at 6/s.
+
 ## Not yet measured
 - Collector saturation above 80k msgs/s (needs more devices than one collector process can open)
-- Sample → TimescaleDB latency (M3)
+- Ingest saturation throughput (only catch-up after an outage is measured)
 - Detection precision / recall / time-to-detect (M4)
 - Copilot answer quality (M5)

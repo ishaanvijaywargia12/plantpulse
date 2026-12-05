@@ -1,0 +1,9 @@
+BATCH_MAX_WAIT_MS=50, broker set_tcp_nodelay true, poll 500 ms, 3 machines (6 msgs/s)
+Window: 3 minutes (rows written in that window)
+                    stage                     | rows | p50_ms | p99_ms | max_ms 
+----------------------------------------------+------+--------+--------+--------
+ PLC sample -> row in DB                      | 1080 |   65.0 |   73.4 |   76.4
+ PLC sample -> collector                      | 1080 |    7.0 |   11.0 |   12.0
+ collector -> row in DB (MQTT + ingest batch) | 1080 |   58.0 |   64.6 |   65.9
+(3 rows)
+

@@ -1,0 +1,19 @@
+apiVersion: 1
+datasources:
+  - name: TimescaleDB
+    uid: timescaledb
+    type: grafana-postgresql-datasource
+    url: timescaledb:5432
+    user: grafana_reader          # read-only role created by deploy/timescaledb/01-schema.sh
+    jsonData:
+      database: plantpulse
+      sslmode: disable            # container network only; TLS tracked for M6
+      postgresVersion: 1700
+      timescaledb: true           # lets $__timeGroup use time_bucket()
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD
+    isDefault: true
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    url: http://prometheus:9090
