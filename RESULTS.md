@@ -35,7 +35,7 @@ This shows the collector keeps up with the schedule. It is **not** a saturation 
 300 msgs/s is the most 3 devices at 100 Hz can produce. The M2 benchmark will scale the
 device count until the collector itself saturates.
 
-### Failure behaviour (observed in logs)
+### Failure behaviour (observed in logs, M1 code: no disk buffer yet)
 | Scenario | Observed |
 |----------|----------|
 | Broker stopped ~10 s under load | `connection lost` logged; reconnected ~4 s after the broker returned (1→2→4→8 s back-off); 87 readings dropped and counted as `publish_failed` (expected until M2's disk buffer) |
@@ -43,9 +43,70 @@ device count until the collector itself saturates.
 | Simulator (PLC) stopped ~8 s | Each device logged one warning, backed off 100 ms → 3.2 s, and logged "recovered after 6 failed polls" on return |
 | SIGTERM | Clean shutdown: poller stopped, queue drained, final counters logged |
 
+## M2 — 2026-12-05
+
+### Unit tests
+- Collector: **42** GoogleTest tests pass under ASan+UBSan and under TSan (adds disk buffer,
+  forwarder, histogram and device-cap tests). Simulator: 13 pytest tests.
+
+### Broker outage, store-and-forward (`make outage`, `make outage-restart`)
+Setup: 3 devices polled every 100 ms (30 msgs/s). The probe subscribes with a persistent
+session for 80 s. Mosquitto is stopped for 30 s, then started again. Raw output:
+`results/outage-*/`.
+
+| Metric | Broker down 30 s | Broker down 30 s, **collector restarted mid-outage** |
+|--------|------------------|------------------------------------------------------|
+| Messages received by probe | 2402 | 2326 (~2.5 s of polling missed while the collector restarted) |
+| **Sequence gaps (lost messages)** | **0** | **0** (in each of the 2 collector runs) |
+| Run boundaries (first run's last reading seen; second run starts at seq 0) | n/a | ok: 1107 readings produced, 1107 received |
+| Duplicates | 1 (QoS 1 resend after reconnect; at-least-once as designed) | 0 |
+| Disk backlog peak | 1044 messages | 984 messages (459 recovered from disk by the new process) |
+| Broker up → collector reconnected | 5.0 s (reconnect back-off cap 5 s) | 5.0 s |
+| Reconnected → backlog fully drained | within one 0.5 s metrics sample | within one 0.5 s sample |
+
+On-disk cost: 147,131 bytes for 459 records, **≈321 bytes per buffered message**, so the
+256 MiB default cap holds about 800k messages (≈7.4 h at 30 msgs/s).
+
+### Throughput (`make bench`)
+Setup: libmodbus bench PLC (C++, `collector/tools/bench_plc.cpp`) → collector → Mosquitto
+QoS 1, in Docker on the host above. Every device is polled every 10 ms (the collector's
+minimum), so offered load = devices × 100/s. Rates come from the collector's own Prometheus
+counters over a 30 s window. **acked/s** counts messages the broker acknowledged (PUBACK).
+Raw output: `results/bench-sweep-final.csv`.
+
+| Devices | Workers | max_inflight | Offered/s | **Acked/s** | Skipped ticks/s | Collector CPU | Broker CPU | Dropped |
+|--------:|--------:|-------------:|----------:|------------:|----------------:|--------------:|-----------:|--------:|
+| 50 | 4 | 200 | 5,000 | 4,998 | 0 | 45% | 11% | 0 |
+| 100 | 4 | 200 | 10,000 | 10,000 | 0 | 82% | 16% | 0 |
+| 200 | 4 | 200 | 20,000 | 19,990 | 0 | 114% | 20% | 0 |
+| 400 | 4 | 200 | 40,000 | 39,984 | 11 | 199% | 34% | 0 |
+| 800 | 4 | 200 | 80,000 | 60,426 | 19,579 | 302% | 52% | 0 |
+| 400 | 16 | 200 | 40,000 | 39,940 | 61 | 188% | 21% | 0 |
+| **800** | **16** | **200** | **80,000** | **79,921** | 71 | **322%** | 37% | **0** |
+| 800 | 16 | 20 | 80,000 | 32,954 | 25 | 306% | 16% | 883,397 |
+
+What the numbers show:
+- **16 workers carried the full 80k msgs/s offered with zero loss**, using about 3.2 cores.
+  80k/s is the ceiling of this benchmark setup (800 devices × 100 Hz; see the next point),
+  not a measured collector saturation point.
+- **With 4 workers, polling saturates at about 60k polls/s.** The scheduler then skips ticks
+  (counted as overruns) instead of queueing them, so data gets coarser but nothing builds up
+  or gets lost. Adding workers removes the limit.
+- **libmosquitto's default of 20 in-flight QoS 1 messages was the first bottleneck**: about
+  33k msgs/s, roughly 20 ÷ round-trip time. The excess spilled to disk until the 256 MiB cap
+  evicted the oldest data (883k messages). Raising it to 200 removed the limit; 1000 measured
+  the same (`results/bench-max-inflight.csv`: 79,990/s at 200, 79,986/s at 1000). The default
+  is now 200.
+- **Per-process device limit: libmodbus uses `select()`**, which aborts the process on a
+  file descriptor ≥ 1024. The first sweep crashed the bench PLC at 800 devices (2 fds per
+  device; `results/bench-fdsetsize-crash-partial.csv`). The collector (1 fd per device) now
+  refuses configs with more than 900 devices, and the bench splits devices over two PLC
+  processes.
+- Poll round-trip p50 and p99 both fall in the lowest histogram bucket (≤ 0.5 ms) in every
+  case, so finer buckets are needed to resolve them.
+
 ## Not yet measured
-- Collector saturation throughput (M2)
-- Zero-loss broker outage with store-and-forward (M2)
+- Collector saturation above 80k msgs/s (needs more devices than one collector process can open)
 - Sample → TimescaleDB latency (M3)
 - Detection precision / recall / time-to-detect (M4)
 - Copilot answer quality (M5)

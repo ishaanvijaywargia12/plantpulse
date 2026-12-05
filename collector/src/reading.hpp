@@ -40,7 +40,9 @@ std::uint64_t decode_u64_be(std::span<const std::uint16_t> words);  // expects 4
 Reading decode_block(const DeviceConfig& device, std::span<const std::uint16_t> block,
                      std::int64_t collected_ts_ms);
 
-std::string to_json(const Reading& reading, std::string_view site);
+// boot_id identifies one collector run (its start time, epoch ms). seq restarts at 0 on
+// every run, so (machine, boot_id, seq) is the unique key consumers can de-duplicate on.
+std::string to_json(const Reading& reading, std::string_view site, std::uint64_t boot_id);
 std::string topic_for(std::string_view prefix, std::string_view site, std::string_view machine);
 
 }  // namespace plantpulse

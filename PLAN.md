@@ -22,7 +22,7 @@ Everything runs locally: Docker Compose first, then local Kubernetes (k3d). No h
  │        one in-flight poll per device (overrun counted, never queued twice)           │
  │  worker: ModbusClient (RAII over libmodbus) → decode registers → Reading             │
  │        ──► BoundedQueue<Reading> ──► publisher thread ──► MqttPublisher (libmosquitto)│
- │  [M2] DiskBuffer store-and-forward when broker is down   [M2] /metrics (Prometheus)  │
+ │  DiskBuffer store-and-forward when broker is down        /metrics (Prometheus)       │
  └───────────────────────────────┬─────────────────────────────────────────────────────┘
                                  │ MQTT QoS 1   topic: plantpulse/<site>/<machine>/telemetry
                          ┌───────▼────────┐
@@ -46,7 +46,7 @@ Each milestone runs with one command and has tests. Status is updated as work la
 | # | Milestone | Done when | Status |
 |---|-----------|-----------|--------|
 | M1 | **Simulated plant + C++ collector → MQTT.** 3 machines on Modbus TCP, fault injector with ground truth, collector with thread pool, GoogleTest suite, Compose stack | `make m1` brings the stack up and a probe confirms all 3 machines arrive on MQTT with valid payloads | **done** (2026-12-05) |
-| M2 | **Collector hardening.** Disk-backed store-and-forward, Prometheus `/metrics`, reconnect and backoff, broker-outage test, throughput benchmark | Outage test shows zero loss across a broker restart; benchmark numbers recorded | planned |
+| M2 | **Collector hardening.** Disk-backed store-and-forward, Prometheus `/metrics`, reconnect and backoff, broker-outage test, throughput benchmark | Outage test shows zero loss across a broker restart; benchmark numbers recorded | **done** (2026-12-05) |
 | M2b | **OPC UA** (optional). OPC UA server in the simulator, plus an OPC UA client in the collector (open62541, MPL-2.0) behind the same `RegisterReader`-style interface | One machine is readable over OPC UA end to end | stretch |
 | M3 | **Pipeline.** Ingest service MQTT → TimescaleDB hypertable (batched); Grafana dashboards provisioned as code | Dashboards show live data; p50/p99 sample→DB latency measured | planned |
 | M4 | **Anomaly detection.** EWMA / rolling z-score baseline, then Isolation Forest; scored against injected-fault ground truth | Precision, recall and time-to-detect reported per fault type | planned |
@@ -92,10 +92,10 @@ machine it ran on.
 | GoogleTest 1.14 (Ubuntu pkg) | C++ unit tests | BSD-3-Clause | |
 | pymodbus 3.9.2 (PyPI) | Modbus TCP servers in the simulator | BSD-3-Clause | Pinned: 3.10+ is mid-migration to a new datastore API |
 | paho-mqtt 2.2 (PyPI) | MQTT probe / test tooling | EPL-2.0 or BSD-3-Clause | |
-| prometheus-cpp (M2) | `/metrics` endpoint | MIT | Not packaged in Ubuntu 24.04; pinned via CMake FetchContent |
+| prometheus-cpp 1.3.0 (+ bundled civetweb) | `/metrics` endpoint | MIT (both) | Not packaged in Ubuntu 24.04; FetchContent of the release tarball pinned by SHA-256; repo active (last push Sep 2026) |
 | open62541 (M2b) | OPC UA | MPL-2.0 | To vet the version when M2b starts |
 | TimescaleDB (M3) | Time-series DB | Apache-2.0 (core) / TSL (some features) | Use only Apache-2.0 features or note TSL |
-| NASA IMS bearing dataset (M4) | Shape of bearing-wear trend | **To verify** | Use only if redistribution and derived use are allowed; else synthetic only |
+| NASA IMS bearing dataset (M4) | Shape of bearing-wear trend | **Unclear, not used** | Checked 2026-12-05: the [data.gov record](https://catalog.data.gov/dataset/ims-bearings) lists it as a U.S. government work, but NASA's [resource page](https://data.nasa.gov/dataset/ims-bearings) says "other license specified", and the data came from the Univ. of Cincinnati IMS centre (Rexnord-supported). Not bundled or derived from until clarified; vibration stays synthetic (exponential degradation, the shape run-to-failure studies report) |
 
 ## Repository layout
 

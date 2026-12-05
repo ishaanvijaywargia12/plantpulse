@@ -14,6 +14,8 @@
 #include <string>
 
 #include "config.hpp"
+#include "forwarder.hpp"
+#include "stats.hpp"
 
 struct mosquitto;
 
@@ -29,16 +31,23 @@ public:
     MosquittoLibrary& operator=(const MosquittoLibrary&) = delete;
 };
 
-class MqttPublisher {
+class MqttPublisher final : public MessageSink {
 public:
-    explicit MqttPublisher(const MqttConfig& config);  // starts connecting in the background
+    // Starts connecting in the background. `stats` must outlive the publisher.
+    MqttPublisher(const MqttConfig& config, CollectorStats& stats);
     ~MqttPublisher();
 
     MqttPublisher(const MqttPublisher&) = delete;
     MqttPublisher& operator=(const MqttPublisher&) = delete;
 
+    // MessageSink. ready(): connected and fewer than max_unacked messages awaiting PUBACK.
+    bool ready() const override;
     // Returns false if the broker is not connected or libmosquitto rejects the message.
-    bool publish(const std::string& topic, const std::string& payload);
+    bool publish(const std::string& topic, const std::string& payload) override;
+
+    std::size_t unacked() const { return unacked_.load(std::memory_order_relaxed); }
+    // Shutdown helper: wait until every published message has been acknowledged.
+    bool wait_for_acks(std::chrono::milliseconds timeout) const;
 
     bool connected() const { return connected_.load(std::memory_order_acquire); }
     bool wait_connected(std::chrono::milliseconds timeout) const;
@@ -50,9 +59,12 @@ private:
 
     static void on_connect(mosquitto*, void* self, int rc);
     static void on_disconnect(mosquitto*, void* self, int rc);
+    static void on_publish(mosquitto*, void* self, int mid);
 
     MqttConfig config_;
+    CollectorStats& stats_;
     std::atomic<bool> connected_{false};
+    std::atomic<std::size_t> unacked_{0};
     bool loop_started_ = false;
     std::unique_ptr<mosquitto, ClientDeleter> client_;
 };

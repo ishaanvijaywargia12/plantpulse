@@ -1,0 +1,4 @@
+devices,workers,poll_ms,max_inflight,offered_per_s,acked_per_s,overrun_per_s,poll_p50_ms,poll_p99_ms,collector_cpu_pct,broker_cpu_pct,plc_cpu_pct,dropped,errors
+800,16,10,20,80000,33675,21,0.5,0.5,311,15,217,855407,0
+800,16,10,200,80000,79990,23,0.5,0.5,326,37,208,0,0
+800,16,10,1000,80000,79986,14,0.5,0.5,321,35,206,0,0

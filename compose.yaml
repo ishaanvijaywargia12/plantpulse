@@ -23,6 +23,7 @@ services:
     image: eclipse-mosquitto:2.0
     volumes:
       - ./deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
     ports:
       - "127.0.0.1:${MQTT_HOST_PORT:-1883}:1883"
     healthcheck:
@@ -38,6 +39,10 @@ services:
     image: plantpulse/collector:dev
     environment:
       POLL_INTERVAL_MS: "${POLL_INTERVAL_MS:-500}"
+    volumes:
+      - collector-buffer:/var/lib/plantpulse/buffer   # store-and-forward survives restarts
+    ports:
+      - "127.0.0.1:${METRICS_HOST_PORT:-9464}:9464"   # Prometheus /metrics
     depends_on:
       plant-sim: { condition: service_healthy }
       mosquitto: { condition: service_healthy }
@@ -46,3 +51,5 @@ services:
 
 volumes:
   sim-data:
+  mosquitto-data:
+  collector-buffer:

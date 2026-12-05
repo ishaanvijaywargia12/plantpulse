@@ -16,12 +16,14 @@ FROM deps AS build
 COPY CMakeLists.txt ./
 COPY src ./src
 COPY tests ./tests
+COPY tools ./tools
 RUN cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
 
 FROM deps AS test
 COPY CMakeLists.txt ./
 COPY src ./src
 COPY tests ./tests
+COPY tools ./tools
 RUN cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DPLANTPULSE_SANITIZER=address \
  && cmake --build build-asan \
  && cmake -S . -B build-tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DPLANTPULSE_SANITIZER=thread \
@@ -36,6 +38,18 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/build/plantpulse-collector /usr/local/bin/plantpulse-collector
 COPY config/collector.json /etc/plantpulse/collector.json
+# Store-and-forward directory. A named volume mounted here inherits this ownership.
+RUN mkdir -p /var/lib/plantpulse/buffer && chown -R 10001 /var/lib/plantpulse
 USER 10001
+EXPOSE 9464
 ENTRYPOINT ["plantpulse-collector"]
 CMD ["--config", "/etc/plantpulse/collector.json"]
+
+# Benchmark device simulator (bench/compose.yaml).
+FROM ubuntu:24.04 AS bench-plc
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      libmodbus5 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/build/plantpulse-bench-plc /usr/local/bin/plantpulse-bench-plc
+USER 10001
+ENTRYPOINT ["plantpulse-bench-plc"]

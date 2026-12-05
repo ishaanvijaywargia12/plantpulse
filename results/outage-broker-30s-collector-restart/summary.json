@@ -1,0 +1,21 @@
+{
+  "poll_interval_ms": 100,
+  "devices": 3,
+  "outage_s": 30,
+  "collector_restarted_mid_outage": true,
+  "collector_runs_seen": 2,
+  "probe_messages": 2326,
+  "seq_gaps_total": 0,
+  "duplicates_total": 0,
+  "buffer_peak_records": 984,
+  "spilled_last_run": 544,
+  "replayed_last_run": 1000,
+  "reconnect_after_broker_up_s": 5.0,
+  "drained_after_broker_up_s": 5.0,
+  "drain_after_reconnect_s": 0.0,
+  "sampling_resolution_s": 0.5,
+  "probe_errors": 0,
+  "first_run_polls_ok": 1107,
+  "first_run_last_seq_plus_one_sum": 1107,
+  "boundary_problems": []
+}

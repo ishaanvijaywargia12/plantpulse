@@ -9,6 +9,7 @@
 // close() wakes the consumer; pop() then drains what is left and returns nullopt when the
 // queue is both closed and empty. That gives a clean "finish what you have" shutdown.
 
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
@@ -45,6 +46,25 @@ public:
         T item = std::move(items_.front());
         items_.pop_front();
         return item;
+    }
+
+    // Like pop(), but gives up after `timeout` so the caller can do periodic work
+    // (replaying the disk buffer) even when no new readings arrive.
+    template <class Rep, class Period>
+    std::optional<T> pop_for(std::chrono::duration<Rep, Period> timeout) {
+        std::unique_lock lock(mutex_);
+        if (!not_empty_.wait_for(lock, timeout, [this] { return closed_ || !items_.empty(); }))
+            return std::nullopt;  // timed out
+        if (items_.empty()) return std::nullopt;
+        T item = std::move(items_.front());
+        items_.pop_front();
+        return item;
+    }
+
+    // True once close() was called and every item has been taken.
+    bool drained() const {
+        std::lock_guard lock(mutex_);
+        return closed_ && items_.empty();
     }
 
     void close() {

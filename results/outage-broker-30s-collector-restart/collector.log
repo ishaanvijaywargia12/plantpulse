@@ -1,0 +1,22 @@
+2026-12-05T17:11:57.962Z INFO  plantpulse-collector site=blr-plant-1 devices=3 poll=100ms workers=4 mqtt=mosquitto:1883 buffer=/var/lib/plantpulse/buffer
+2026-12-05T17:11:57.963Z INFO  mqtt connected to mosquitto:1883
+2026-12-05T17:11:57.963Z INFO  metrics on http://0.0.0.0:9464/metrics
+2026-12-05T17:11:57.963Z INFO  poller started: 3 devices every 100 ms
+2026-12-05T17:12:07.964Z INFO  stats polls_ok=300 poll_errors=0 overruns=0 backoff_skips=0 dropped_queue_full=0 published=300 acked=300 spilled=0 replayed=0 buffered=0 dropped_no_buffer=0 buffer_errors=0 evicted=0 queue_depth=0
+2026-12-05T17:12:17.965Z INFO  stats polls_ok=600 poll_errors=0 overruns=0 backoff_skips=0 dropped_queue_full=0 published=600 acked=600 spilled=0 replayed=0 buffered=0 dropped_no_buffer=0 buffer_errors=0 evicted=0 queue_depth=0
+2026-12-05T17:12:19.609Z WARN  mqtt connection lost (rc=7), reconnecting
+2026-12-05T17:12:27.966Z INFO  stats polls_ok=903 poll_errors=0 overruns=0 backoff_skips=0 dropped_queue_full=0 published=651 acked=651 spilled=252 replayed=0 buffered=252 dropped_no_buffer=0 buffer_errors=0 evicted=0 queue_depth=0
+2026-12-05T17:12:34.862Z INFO  received signal 15, shutting down
+2026-12-05T17:12:34.862Z INFO  poller stopped
+2026-12-05T17:12:34.862Z INFO  stats polls_ok=1107 poll_errors=0 overruns=0 backoff_skips=0 dropped_queue_full=0 published=651 acked=651 spilled=456 replayed=0 buffered=456 dropped_no_buffer=0 buffer_errors=0 evicted=0 queue_depth=0
+2026-12-05T17:12:35.250Z INFO  plantpulse-collector site=blr-plant-1 devices=3 poll=100ms workers=4 mqtt=mosquitto:1883 buffer=/var/lib/plantpulse/buffer
+2026-12-05T17:12:35.250Z INFO  disk buffer: recovered 456 records (146253 bytes) in 1 segments
+2026-12-05T17:12:35.253Z WARN  mqtt initial connect to mosquitto:1883 failed (Lookup error.), will keep retrying
+2026-12-05T17:12:35.254Z INFO  metrics on http://0.0.0.0:9464/metrics
+2026-12-05T17:12:37.302Z WARN  mqtt not connected yet; polling anyway (readings are buffered on disk)
+2026-12-05T17:12:37.303Z INFO  poller started: 3 devices every 100 ms
+2026-12-05T17:12:45.255Z INFO  stats polls_ok=240 poll_errors=0 overruns=0 backoff_skips=0 dropped_queue_full=0 published=0 acked=0 spilled=240 replayed=0 buffered=696 dropped_no_buffer=0 buffer_errors=0 evicted=0 queue_depth=0
+2026-12-05T17:12:55.256Z INFO  stats polls_ok=540 poll_errors=0 overruns=0 backoff_skips=0 dropped_queue_full=0 published=0 acked=0 spilled=540 replayed=0 buffered=996 dropped_no_buffer=0 buffer_errors=0 evicted=0 queue_depth=0
+2026-12-05T17:12:55.303Z INFO  mqtt connected to mosquitto:1883
+2026-12-05T17:13:05.262Z INFO  stats polls_ok=840 poll_errors=0 overruns=0 backoff_skips=0 dropped_queue_full=0 published=1296 acked=1296 spilled=544 replayed=1000 buffered=0 dropped_no_buffer=0 buffer_errors=0 evicted=0 queue_depth=0
+2026-12-05T17:13:15.265Z INFO  stats polls_ok=1140 poll_errors=0 overruns=0 backoff_skips=0 dropped_queue_full=0 published=1596 acked=1596 spilled=544 replayed=1000 buffered=0 dropped_no_buffer=0 buffer_errors=0 evicted=0 queue_depth=0

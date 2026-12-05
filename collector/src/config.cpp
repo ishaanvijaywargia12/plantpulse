@@ -53,7 +53,21 @@ Config parse(const json& root) {
         cfg.mqtt.qos = get_or<int>(m, "qos", cfg.mqtt.qos);
         cfg.mqtt.keepalive_s = get_or<int>(m, "keepalive_s", cfg.mqtt.keepalive_s);
         cfg.mqtt.topic_prefix = get_or<std::string>(m, "topic_prefix", cfg.mqtt.topic_prefix);
+        cfg.mqtt.max_unacked = get_or<std::size_t>(m, "max_unacked", cfg.mqtt.max_unacked);
+        cfg.mqtt.reconnect_max_s = get_or<int>(m, "reconnect_max_s", cfg.mqtt.reconnect_max_s);
+        cfg.mqtt.max_inflight = get_or<int>(m, "max_inflight", cfg.mqtt.max_inflight);
     }
+    if (root.contains("buffer")) {
+        const auto& b = root.at("buffer");
+        cfg.buffer.enabled = get_or<bool>(b, "enabled", cfg.buffer.enabled);
+        cfg.buffer.dir = get_or<std::string>(b, "dir", cfg.buffer.dir);
+        cfg.buffer.segment_bytes = get_or<std::uint64_t>(b, "segment_bytes", cfg.buffer.segment_bytes);
+        cfg.buffer.max_bytes = get_or<std::uint64_t>(b, "max_bytes", cfg.buffer.max_bytes);
+        cfg.buffer.fsync_interval =
+            std::chrono::milliseconds(get_or<int>(b, "fsync_interval_ms", 1000));
+    }
+    if (root.contains("metrics"))
+        cfg.metrics.bind = get_or<std::string>(root.at("metrics"), "bind", cfg.metrics.bind);
 
     std::map<std::string, RegisterProfile> profiles;
     for (const auto& [name, body] : root.at("register_profiles").items())
@@ -78,11 +92,20 @@ Config parse(const json& root) {
     // Validate once here so the rest of the code can rely on these invariants.
     if (cfg.site.empty()) throw ConfigError("site must not be empty");
     if (cfg.devices.empty()) throw ConfigError("no devices configured");
+    if (cfg.devices.size() > kMaxDevicesPerProcess)
+        throw ConfigError("too many devices for one collector (libmodbus select() limit); shard them");
     if (cfg.poll_interval < std::chrono::milliseconds(10))
         throw ConfigError("poll_interval_ms must be >= 10");
     if (cfg.worker_threads == 0) throw ConfigError("worker_threads must be >= 1");
     if (cfg.queue_capacity == 0) throw ConfigError("queue_capacity must be >= 1");
     if (cfg.mqtt.qos < 0 || cfg.mqtt.qos > 2) throw ConfigError("mqtt.qos must be 0, 1 or 2");
+    if (cfg.mqtt.max_unacked == 0) throw ConfigError("mqtt.max_unacked must be >= 1");
+    if (cfg.buffer.enabled) {
+        if (cfg.buffer.segment_bytes < 4096) throw ConfigError("buffer.segment_bytes must be >= 4096");
+        // The cap must leave room for at least one finished segment plus the one being written.
+        if (cfg.buffer.max_bytes < 2 * cfg.buffer.segment_bytes)
+            throw ConfigError("buffer.max_bytes must be >= 2 * buffer.segment_bytes");
+    }
     return cfg;
 }
 }  // namespace

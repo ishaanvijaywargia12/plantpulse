@@ -22,8 +22,8 @@ from collections import defaultdict
 
 import paho.mqtt.client as mqtt
 
-REQUIRED_KEYS = {"schema", "site", "machine", "seq", "sample_ts_ms", "sample_counter",
-                 "collected_ts_ms", "signals"}
+REQUIRED_KEYS = {"schema", "site", "machine", "boot_id", "seq", "sample_ts_ms",
+                 "sample_counter", "collected_ts_ms", "signals"}
 SIGNALS = {"temperature_c", "vibration_mm_s", "current_a", "speed_rpm"}
 
 
@@ -43,6 +43,11 @@ def main() -> int:
     ap.add_argument("--topic", default="plantpulse/+/+/telemetry")
     ap.add_argument("--seconds", type=float, default=20)
     ap.add_argument("--expect", default="", help="comma-separated machines that must appear")
+    ap.add_argument("--client-id", default="plantpulse-probe")
+    ap.add_argument("--persistent", action="store_true",
+                    help="clean_session=false: the broker keeps our subscription and queues "
+                         "messages for us while we are disconnected (outage test)")
+    ap.add_argument("--max-gaps", type=int, default=0, help="fail if more seq gaps than this")
     args = ap.parse_args()
 
     received: list[tuple[int, dict]] = []
@@ -67,7 +72,9 @@ def main() -> int:
             return
         received.append((recv_ms, payload))
 
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="plantpulse-probe")
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=args.client_id,
+                         clean_session=not args.persistent)
+    client.reconnect_delay_set(min_delay=1, max_delay=2)  # come back quickly after an outage
     client.on_message = on_message
     client.on_connect = lambda c, *_: c.subscribe(args.topic, qos=1)
     client.connect(args.host, args.port)
@@ -81,11 +88,24 @@ def main() -> int:
         by_machine[p["machine"]].append(p)
 
     machines = {}
+    total_gaps = 0
     for name, msgs in sorted(by_machine.items()):
-        seqs = sorted(m["seq"] for m in msgs)
-        gaps = (seqs[-1] - seqs[0] + 1) - len(set(seqs)) if seqs else 0
+        # seq restarts on every collector run, so continuity is checked per (machine, boot_id).
+        runs: dict[int, list[int]] = defaultdict(list)
+        for m in msgs:
+            runs[m["boot_id"]].append(m["seq"])
+        gaps = duplicates = 0
+        run_ranges = {str(boot): {"min_seq": min(seqs), "max_seq": max(seqs), "count": len(seqs)}
+                      for boot, seqs in sorted(runs.items())}
+        for seqs in runs.values():
+            unique = set(seqs)
+            gaps += (max(unique) - min(unique) + 1) - len(unique)
+            duplicates += len(seqs) - len(unique)
+        total_gaps += gaps
         nulls = sum(v is None for m in msgs for v in m["signals"].values())
-        machines[name] = {"messages": len(msgs), "seq_gaps": gaps, "null_signal_values": nulls}
+        machines[name] = {"messages": len(msgs), "seq_gaps": gaps, "duplicates": duplicates,
+                          "collector_runs": len(runs), "runs": run_ranges,
+                          "null_signal_values": nulls}
 
     age = [recv - p["sample_ts_ms"] for recv, p in received]
     collector_share = [p["collected_ts_ms"] - p["sample_ts_ms"] for _, p in received]
@@ -110,10 +130,10 @@ def main() -> int:
     print(json.dumps(report, indent=2))
 
     expected = {m for m in args.expect.split(",") if m}
-    ok = bool(received) and not errors and expected <= machines.keys()
+    ok = bool(received) and not errors and expected <= machines.keys() and total_gaps <= args.max_gaps
     if not ok:
         print(f"PROBE FAILED: expected {sorted(expected)}, got {sorted(machines)}, "
-              f"{len(errors)} errors", file=sys.stderr)
+              f"{len(errors)} errors, {total_gaps} seq gaps", file=sys.stderr)
     return 0 if ok else 1
 
 

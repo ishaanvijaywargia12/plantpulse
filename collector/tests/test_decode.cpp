@@ -62,11 +62,12 @@ TEST(Decode, JsonPayloadAndTopic) {
     r.collected_ts_ms = 1010;
     r.signals = {{"temperature_c", 55.24}, {"vibration_mm_s", std::nullopt}};
 
-    const auto j = nlohmann::json::parse(to_json(r, "blr-plant-1"));
+    const auto j = nlohmann::json::parse(to_json(r, "blr-plant-1", 1700000000000ULL));
     EXPECT_EQ(j["schema"], 1);
     EXPECT_EQ(j["site"], "blr-plant-1");
     EXPECT_EQ(j["machine"], "motor-01");
     EXPECT_EQ(j["seq"], 9);
+    EXPECT_EQ(j["boot_id"], 1700000000000ULL);
     EXPECT_DOUBLE_EQ(j["signals"]["temperature_c"].get<double>(), 55.24);
     EXPECT_TRUE(j["signals"]["vibration_mm_s"].is_null());  // bad quality is null, not 0
     EXPECT_EQ(topic_for("plantpulse", "blr-plant-1", "motor-01"),

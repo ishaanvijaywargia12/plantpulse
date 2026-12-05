@@ -39,7 +39,7 @@ Reading decode_block(const DeviceConfig& device, std::span<const std::uint16_t> 
     return r;
 }
 
-std::string to_json(const Reading& reading, std::string_view site) {
+std::string to_json(const Reading& reading, std::string_view site, std::uint64_t boot_id) {
     nlohmann::json signals = nlohmann::json::object();
     for (const auto& s : reading.signals)
         signals[s.name] = s.value ? nlohmann::json(*s.value) : nlohmann::json(nullptr);
@@ -47,6 +47,7 @@ std::string to_json(const Reading& reading, std::string_view site) {
         {"schema", 1},
         {"site", site},
         {"machine", reading.machine},
+        {"boot_id", boot_id},
         {"seq", reading.seq},
         {"sample_ts_ms", reading.sample_ts_ms},
         {"sample_counter", reading.sample_counter},

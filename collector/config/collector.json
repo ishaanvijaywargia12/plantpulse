@@ -10,8 +10,18 @@
     "client_id": "plantpulse-collector",
     "qos": 1,
     "keepalive_s": 30,
-    "topic_prefix": "plantpulse"
+    "topic_prefix": "plantpulse",
+    "max_unacked": 1000,
+    "max_inflight": 200
   },
+  "buffer": {
+    "enabled": true,
+    "dir": "/var/lib/plantpulse/buffer",
+    "segment_bytes": 4194304,
+    "max_bytes": 268435456,
+    "fsync_interval_ms": 1000
+  },
+  "metrics": { "bind": "0.0.0.0:9464" },
   "register_profiles": {
     "rotating-machine-v1": {
       "timestamp_address": 0,

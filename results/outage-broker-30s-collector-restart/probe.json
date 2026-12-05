@@ -1,0 +1,84 @@
+{
+  "seconds": 80.0,
+  "messages": 2326,
+  "msgs_per_s": 29.07,
+  "machines": {
+    "conveyor-01": {
+      "messages": 775,
+      "seq_gaps": 0,
+      "duplicates": 0,
+      "collector_runs": 2,
+      "runs": {
+        "1796490717962": {
+          "min_seq": 39,
+          "max_seq": 368,
+          "count": 330
+        },
+        "1796490755250": {
+          "min_seq": 0,
+          "max_seq": 444,
+          "count": 445
+        }
+      },
+      "null_signal_values": 0
+    },
+    "motor-01": {
+      "messages": 776,
+      "seq_gaps": 0,
+      "duplicates": 0,
+      "collector_runs": 2,
+      "runs": {
+        "1796490717962": {
+          "min_seq": 39,
+          "max_seq": 368,
+          "count": 330
+        },
+        "1796490755250": {
+          "min_seq": 0,
+          "max_seq": 445,
+          "count": 446
+        }
+      },
+      "null_signal_values": 0
+    },
+    "pump-01": {
+      "messages": 775,
+      "seq_gaps": 0,
+      "duplicates": 0,
+      "collector_runs": 2,
+      "runs": {
+        "1796490717962": {
+          "min_seq": 39,
+          "max_seq": 368,
+          "count": 330
+        },
+        "1796490755250": {
+          "min_seq": 0,
+          "max_seq": 444,
+          "count": 445
+        }
+      },
+      "null_signal_values": 0
+    }
+  },
+  "latency_sample_to_receive": {
+    "p50_ms": 55,
+    "p99_ms": 34954,
+    "max_ms": 35653,
+    "mean_ms": 7658.85
+  },
+  "latency_sample_to_collected": {
+    "p50_ms": 49,
+    "p99_ms": 56,
+    "max_ms": 58,
+    "mean_ms": 34.62
+  },
+  "latency_collected_to_receive": {
+    "p50_ms": 1,
+    "p99_ms": 34944,
+    "max_ms": 35641,
+    "mean_ms": 7624.23
+  },
+  "errors": [],
+  "error_count": 0
+}

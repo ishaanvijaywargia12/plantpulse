@@ -1,0 +1,39 @@
+# Throughput benchmark stack: libmodbus bench PLC with N devices -> collector -> Mosquitto.
+# Driven by bench/run_bench.sh; separate project name so it never touches the main stack.
+name: plantpulse-bench
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    volumes:
+      - ../deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-t", "$$SYS/broker/uptime", "-C", "1", "-W", "2"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  bench-plc:
+    build:
+      context: ../collector
+      target: bench-plc
+    image: plantpulse/bench-plc:dev
+    command: ["15000", "${BENCH_DEVICES:-50}"]
+
+  # Second PLC process: one bench-plc serves at most 400 devices (select() fd limit), so
+  # cases above 400 devices put devices 400.. on this one.
+  bench-plc2:
+    image: plantpulse/bench-plc:dev
+    command: ["15000", "${BENCH_DEVICES2:-1}"]
+
+  collector:
+    image: plantpulse/collector:dev
+    command: ["--config", "/bench/collector.json"]
+    volumes:
+      - ./generated:/bench:ro
+    ports:
+      - "127.0.0.1:19464:9464"
+    depends_on:
+      bench-plc: { condition: service_started }
+      bench-plc2: { condition: service_started }
+      mosquitto: { condition: service_healthy }

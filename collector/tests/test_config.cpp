@@ -56,6 +56,15 @@ TEST(Config, RejectsBlockLargerThanOneModbusRequest) {
     EXPECT_THROW(parse_config(cfg), ConfigError);
 }
 
+TEST(Config, RejectsMoreDevicesThanSelectCanHandle) {
+    std::string devices = "[";
+    for (std::size_t i = 0; i <= kMaxDevicesPerProcess; ++i)
+        devices += (i ? "," : "") + std::string(R"({"name":"d)") + std::to_string(i) +
+                   R"(","host":"h","profile":"p"})";
+    devices += "]";
+    EXPECT_THROW(parse_config(make_config(devices)), ConfigError);
+}
+
 TEST(Config, RejectsTooFastPolling) {
     std::string cfg = make_config();
     cfg.replace(cfg.find("250"), 3, "5");

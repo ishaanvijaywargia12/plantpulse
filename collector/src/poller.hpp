@@ -18,6 +18,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -50,6 +51,14 @@ public:
 
     std::size_t device_count() const { return devices_.size(); }
 
+    struct DeviceStatus {
+        std::string name;
+        bool up = false;  // last poll succeeded
+        std::uint64_t polls_ok = 0;
+        std::uint64_t poll_errors = 0;
+    };
+    std::vector<DeviceStatus> device_status() const;  // thread-safe (atomics only)
+
     static std::chrono::milliseconds backoff_for(std::uint32_t consecutive_failures);
 
 private:
@@ -65,6 +74,10 @@ private:
         std::uint64_t next_seq = 0;
         std::uint32_t consecutive_failures = 0;
         SteadyClock::time_point retry_after{};
+        // Read by the metrics thread, so atomic.
+        std::atomic<bool> up{false};
+        std::atomic<std::uint64_t> polls_ok{0};
+        std::atomic<std::uint64_t> poll_errors{0};
     };
 
     void run(std::stop_token stop);

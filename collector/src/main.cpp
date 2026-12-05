@@ -4,7 +4,9 @@
 //   main       - setup, then waits for SIGINT/SIGTERM, then runs the shutdown sequence
 //   scheduler  - Poller: ticks every poll interval, submits one poll per idle device
 //   pool (N)   - ThreadPool workers: do the Modbus reads and push Readings to the queue
-//   publisher  - pops Readings, serialises to JSON, publishes to MQTT
+//   publisher  - pops Readings, serialises to JSON, publishes to MQTT or spills to disk,
+//                and replays the disk backlog once the broker is back
+//   metrics    - prometheus-cpp's HTTP server threads (GET /metrics)
 //   stats      - logs counters every 10 s
 //   mosquitto  - libmosquitto's own network thread
 
@@ -13,13 +15,17 @@
 #include <cstdlib>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
 
 #include "bounded_queue.hpp"
 #include "config.hpp"
+#include "disk_buffer.hpp"
+#include "forwarder.hpp"
 #include "log.hpp"
+#include "metrics_exporter.hpp"
 #include "modbus_client.hpp"
 #include "mqtt_publisher.hpp"
 #include "poller.hpp"
@@ -68,9 +74,12 @@ void log_stats(const CollectorStats& s, std::size_t queue_depth) {
     auto v = [](const std::atomic<std::uint64_t>& c) { return c.load(std::memory_order_relaxed); };
     log::info(
         "stats polls_ok={} poll_errors={} overruns={} backoff_skips={} dropped_queue_full={} "
-        "published={} publish_failed={} queue_depth={}",
+        "published={} acked={} spilled={} replayed={} buffered={} dropped_no_buffer={} "
+        "buffer_errors={} evicted={} queue_depth={}",
         v(s.polls_ok), v(s.poll_errors), v(s.poll_overruns), v(s.polls_skipped_backoff),
-        v(s.readings_dropped_queue_full), v(s.published), v(s.publish_failed), queue_depth);
+        v(s.readings_dropped_queue_full), v(s.published), v(s.mqtt_acked), v(s.spilled_to_disk),
+        v(s.replayed_from_disk), v(s.buffer_records), v(s.publish_failed),
+        v(s.buffer_write_errors), v(s.buffer_evicted), queue_depth);
 }
 
 }  // namespace
@@ -100,15 +109,32 @@ int main(int argc, char** argv) {
     sigaddset(&signals, SIGTERM);
     pthread_sigmask(SIG_BLOCK, &signals, nullptr);
 
-    log::info("plantpulse-collector site={} devices={} poll={}ms workers={} mqtt={}:{}",
+    log::info("plantpulse-collector site={} devices={} poll={}ms workers={} mqtt={}:{} buffer={}",
               config.site, config.devices.size(), config.poll_interval.count(),
-              config.worker_threads, config.mqtt.host, config.mqtt.port);
+              config.worker_threads, config.mqtt.host, config.mqtt.port,
+              config.buffer.enabled ? config.buffer.dir : "off");
+
+    // boot_id: this run's start time. Lets consumers tell runs apart, since seq restarts at 0.
+    const auto boot_id = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch())
+            .count());
 
     // Objects are declared in dependency order. The shutdown sequence below tears the
     // pipeline down front to back explicitly, rather than relying on destruction order.
-    MosquittoLibrary mosquitto_lib;
-    MqttPublisher publisher(config.mqtt);
     CollectorStats stats;
+    std::optional<DiskBuffer> buffer;  // engaged only when store-and-forward is enabled
+    try {
+        if (config.buffer.enabled)
+            buffer.emplace(DiskBufferOptions{config.buffer.dir, config.buffer.segment_bytes,
+                                             config.buffer.max_bytes});
+    } catch (const std::exception& e) {
+        log::error("startup: disk buffer: {}", e.what());
+        return 2;
+    }
+    MosquittoLibrary mosquitto_lib;
+    MqttPublisher publisher(config.mqtt, stats);
+    Forwarder forwarder(publisher, buffer ? &*buffer : nullptr, stats, config.buffer.fsync_interval);
     BoundedQueue<Reading> queue(config.queue_capacity);
     ThreadPool pool(config.worker_threads);
 
@@ -120,15 +146,42 @@ int main(int argc, char** argv) {
         },
         pool, queue, stats);
 
-    std::jthread publisher_thread([&] {
-        // pop() returns nullopt only once the queue is closed and empty.
-        while (auto reading = queue.pop()) {
-            const auto topic = topic_for(config.mqtt.topic_prefix, config.site, reading->machine);
-            if (publisher.publish(topic, to_json(*reading, config.site)))
-                CollectorStats::inc(stats.published);
-            else
-                CollectorStats::inc(stats.publish_failed);  // M2: spill to disk buffer instead
+    std::unique_ptr<MetricsExporter> metrics;
+    if (!config.metrics.bind.empty()) {
+        try {
+            metrics = std::make_unique<MetricsExporter>(
+                config.metrics.bind,
+                MetricsSources{&stats, [&poller] { return poller.device_status(); },
+                               [&publisher] { return publisher.connected(); },
+                               [&publisher] { return publisher.unacked(); },
+                               [&queue] { return queue.size(); }});
+            log::info("metrics on http://{}/metrics", config.metrics.bind);
+        } catch (const std::exception& e) {
+            // Metrics are useful but not essential: keep collecting data without them.
+            log::error("metrics endpoint disabled: cannot bind {}: {}", config.metrics.bind, e.what());
         }
+    }
+
+    // The publisher thread is the only user of `forwarder` and `buffer`.
+    std::jthread publisher_thread([&] {
+        for (;;) {
+            // Wake at least every 100 ms so the disk backlog drains even with no new readings.
+            if (auto reading = queue.pop_for(std::chrono::milliseconds(100))) {
+                const auto topic = topic_for(config.mqtt.topic_prefix, config.site, reading->machine);
+                forwarder.handle(topic, to_json(*reading, config.site, boot_id));
+            } else if (queue.drained()) {
+                break;  // shutdown: queue closed and empty
+            }
+            forwarder.drain(256);  // bounded, so live readings are never starved
+            forwarder.maybe_sync();
+        }
+        // Last, bounded attempt to empty the disk backlog. Whatever is left stays on disk
+        // and is replayed by the next run.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (forwarder.backlog() && publisher.connected() &&
+               std::chrono::steady_clock::now() < deadline)
+            if (forwarder.drain(1024) == 0) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if (buffer) buffer->sync();
     });
 
     std::jthread stats_thread([&](std::stop_token st) {
@@ -140,9 +193,11 @@ int main(int argc, char** argv) {
             log_stats(stats, queue.size());
     });
 
-    if (!publisher.wait_connected(std::chrono::seconds(10)))
-        log::warn("mqtt not connected yet; polling anyway (until M2's disk buffer, readings are "
-                  "dropped and counted as publish_failed while the broker is down)");
+    // Give the broker a moment so a normal start publishes directly, but never hold up
+    // polling for long: with the disk buffer on, nothing is lost while it is unreachable.
+    if (!publisher.wait_connected(std::chrono::seconds(2)))
+        log::warn("mqtt not connected yet; polling anyway ({})",
+                  buffer ? "readings are buffered on disk" : "readings are dropped: buffer is off");
     poller.start();
 
     int sig = 0;
@@ -150,13 +205,19 @@ int main(int argc, char** argv) {
     log::info("received signal {}, shutting down", sig);
 
     // Shutdown, front to back, so nothing is lost inside the process:
-    poller.stop();      // 1. no new polls; waits for in-flight polls to finish
-    queue.close();      // 2. publisher drains what is queued, then pop() returns nullopt
+    poller.stop();   // 1. no new polls; waits for in-flight polls to finish
+    queue.close();   // 2. publisher forwards what is queued, tries to drain the disk backlog
     publisher_thread.join();
+    // 3. Messages handed to libmosquitto are only safe once the broker acknowledged them.
+    // If the broker is down there is nothing to wait for: those messages are lost (the
+    // known at-least-once gap, bounded by mqtt.max_unacked; see docs/design/collector.md).
+    if (publisher.unacked() > 0 &&
+        !(publisher.connected() && publisher.wait_for_acks(std::chrono::seconds(5))))
+        log::warn("{} messages unacknowledged at shutdown and lost", publisher.unacked());
     stats_thread.request_stop();
     stats_thread.join();
     log_stats(stats, queue.size());
-    // 3. pool, publisher (disconnect + stop network thread) and library are released by
-    //    their destructors as main() returns.
+    // 4. metrics server, pool, MQTT client (disconnect + stop network thread), library and
+    //    disk buffer are released by their destructors as main() returns.
     return 0;
 }

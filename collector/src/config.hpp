@@ -50,6 +50,27 @@ struct MqttConfig {
     int qos = 1;
     int keepalive_s = 30;
     std::string topic_prefix = "plantpulse";
+    // Messages handed to libmosquitto but not yet acknowledged (PUBACK). Beyond this the
+    // broker is treated as not ready and new messages go to the disk buffer instead of
+    // piling up in memory (e.g. during a network partition that TCP has not noticed yet).
+    std::size_t max_unacked = 1000;
+    // QoS 1 messages libmosquitto keeps on the wire before waiting for PUBACKs. Its own
+    // default is 20, which capped throughput at ~34k msgs/s in the M2 benchmark (about
+    // 20 / round-trip time); 200 carried the full 80k msgs/s offered. See RESULTS.md.
+    int max_inflight = 200;
+    int reconnect_max_s = 5;  // back-off cap between reconnect attempts (starts at 1 s)
+};
+
+struct BufferConfig {
+    bool enabled = true;
+    std::string dir = "/var/lib/plantpulse/buffer";
+    std::uint64_t segment_bytes = 4ull << 20;
+    std::uint64_t max_bytes = 256ull << 20;
+    std::chrono::milliseconds fsync_interval{1000};
+};
+
+struct MetricsConfig {
+    std::string bind = "0.0.0.0:9464";  // empty disables the endpoint
 };
 
 struct Config {
@@ -59,11 +80,20 @@ struct Config {
     std::size_t queue_capacity = 10'000;
     std::chrono::milliseconds modbus_timeout{500};
     MqttConfig mqtt;
+    BufferConfig buffer;
+    MetricsConfig metrics;
     std::vector<DeviceConfig> devices;
 };
 
 // Max registers in one Modbus FC3 request (Modbus spec, 125 x 16 bit).
 inline constexpr std::uint16_t kMaxRegistersPerRead = 125;
+
+// libmodbus waits on sockets with select(), which cannot handle file descriptors >= 1024
+// (FD_SETSIZE); glibc aborts the process if it sees one. Each device holds one socket, and
+// the process needs some descriptors of its own (MQTT, metrics, disk buffer, stdio), so
+// one collector process is capped well below 1024 devices. Beyond that: shard devices
+// across several collectors, or replace libmodbus I/O with an epoll-based client.
+inline constexpr std::size_t kMaxDevicesPerProcess = 900;
 
 Config parse_config(std::string_view json_text);  // throws ConfigError
 Config load_config(const std::filesystem::path& path);  // throws ConfigError

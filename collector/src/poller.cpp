@@ -63,6 +63,16 @@ void Poller::stop() {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
+std::vector<Poller::DeviceStatus> Poller::device_status() const {
+    std::vector<DeviceStatus> out;
+    out.reserve(devices_.size());
+    for (const auto& d : devices_)
+        out.push_back({d->config.name, d->up.load(std::memory_order_relaxed),
+                       d->polls_ok.load(std::memory_order_relaxed),
+                       d->poll_errors.load(std::memory_order_relaxed)});
+    return out;
+}
+
 std::chrono::milliseconds Poller::backoff_for(std::uint32_t consecutive_failures) {
     if (consecutive_failures == 0) return std::chrono::milliseconds(0);
     // 100, 200, 400, ... capped at 10 s. Shift capped first so it cannot overflow.
@@ -118,11 +128,16 @@ void Poller::poll_device(std::size_t index) {
         return;
     }
 
+    const auto started = SteadyClock::now();
     ReadResult result = d.reader->read_holding(profile.block_start(), profile.block_count());
     const std::int64_t collected = wall_clock_();
+    stats_.poll_duration_seconds.observe(
+        std::chrono::duration<double>(SteadyClock::now() - started).count());
 
     if (!result.ok()) {
         CollectorStats::inc(stats_.poll_errors);
+        d.poll_errors.fetch_add(1, std::memory_order_relaxed);
+        d.up.store(false, std::memory_order_relaxed);
         ++d.consecutive_failures;
         const auto wait = backoff_for(d.consecutive_failures);
         d.retry_after = SteadyClock::now() + wait;
@@ -148,6 +163,8 @@ void Poller::poll_device(std::size_t index) {
     }
     reading.seq = d.next_seq++;
     CollectorStats::inc(stats_.polls_ok);
+    d.polls_ok.fetch_add(1, std::memory_order_relaxed);
+    d.up.store(true, std::memory_order_relaxed);
     if (!out_.try_push(std::move(reading))) CollectorStats::inc(stats_.readings_dropped_queue_full);
 }
 

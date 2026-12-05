@@ -1,0 +1,84 @@
+# HELP exposer_transferred_bytes_total Transferred bytes to metrics services
+# TYPE exposer_transferred_bytes_total counter
+exposer_transferred_bytes_total 630656
+# HELP exposer_scrapes_total Number of times metrics were scraped
+# TYPE exposer_scrapes_total counter
+exposer_scrapes_total 143
+# HELP exposer_request_latencies Latencies of serving scrape requests, in microseconds
+# TYPE exposer_request_latencies summary
+exposer_request_latencies_count 143
+exposer_request_latencies_sum 24624
+exposer_request_latencies{quantile="0.5"} 160
+exposer_request_latencies{quantile="0.9"} 245
+exposer_request_latencies{quantile="0.99"} 327
+# HELP plantpulse_polls_total Modbus polls by device and result
+# TYPE plantpulse_polls_total counter
+plantpulse_polls_total{device="pump-01",result="ok"} 840
+plantpulse_polls_total{device="pump-01",result="error"} 0
+plantpulse_polls_total{device="motor-01",result="ok"} 840
+plantpulse_polls_total{device="motor-01",result="error"} 0
+plantpulse_polls_total{device="conveyor-01",result="ok"} 840
+plantpulse_polls_total{device="conveyor-01",result="error"} 0
+# HELP plantpulse_device_up 1 if the last poll of the device succeeded
+# TYPE plantpulse_device_up gauge
+plantpulse_device_up{device="pump-01"} 1
+plantpulse_device_up{device="motor-01"} 1
+plantpulse_device_up{device="conveyor-01"} 1
+# HELP plantpulse_poll_overruns_total Ticks skipped because the device's previous poll was still running
+# TYPE plantpulse_poll_overruns_total counter
+plantpulse_poll_overruns_total 0
+# HELP plantpulse_polls_skipped_backoff_total Ticks skipped while a failed device was backing off
+# TYPE plantpulse_polls_skipped_backoff_total counter
+plantpulse_polls_skipped_backoff_total 0
+# HELP plantpulse_scheduler_lag_resets_total Times the scheduler fell a whole tick behind and re-anchored
+# TYPE plantpulse_scheduler_lag_resets_total counter
+plantpulse_scheduler_lag_resets_total 0
+# HELP plantpulse_readings_dropped_total Readings lost, by reason
+# TYPE plantpulse_readings_dropped_total counter
+plantpulse_readings_dropped_total{reason="queue_full"} 0
+plantpulse_readings_dropped_total{reason="no_buffer"} 0
+plantpulse_readings_dropped_total{reason="buffer_write_error"} 0
+plantpulse_readings_dropped_total{reason="buffer_evicted"} 0
+# HELP plantpulse_published_total Messages handed to the MQTT client (direct + replayed)
+# TYPE plantpulse_published_total counter
+plantpulse_published_total 2520
+# HELP plantpulse_mqtt_acked_total Messages acknowledged by the broker (PUBACK)
+# TYPE plantpulse_mqtt_acked_total counter
+plantpulse_mqtt_acked_total 2519
+# HELP plantpulse_mqtt_connected 1 while connected to the broker
+# TYPE plantpulse_mqtt_connected gauge
+plantpulse_mqtt_connected 1
+# HELP plantpulse_mqtt_unacked Messages awaiting PUBACK
+# TYPE plantpulse_mqtt_unacked gauge
+plantpulse_mqtt_unacked 1
+# HELP plantpulse_queue_depth Readings waiting for the publisher
+# TYPE plantpulse_queue_depth gauge
+plantpulse_queue_depth 0
+# HELP plantpulse_buffer_spilled_total Messages written to the disk buffer
+# TYPE plantpulse_buffer_spilled_total counter
+plantpulse_buffer_spilled_total 1055
+# HELP plantpulse_buffer_replayed_total Messages replayed from the disk buffer
+# TYPE plantpulse_buffer_replayed_total counter
+plantpulse_buffer_replayed_total 1055
+# HELP plantpulse_buffer_records Messages waiting in the disk buffer
+# TYPE plantpulse_buffer_records gauge
+plantpulse_buffer_records 0
+# HELP plantpulse_buffer_bytes Disk buffer size in bytes
+# TYPE plantpulse_buffer_bytes gauge
+plantpulse_buffer_bytes 0
+# HELP plantpulse_poll_duration_seconds Modbus request round-trip time
+# TYPE plantpulse_poll_duration_seconds histogram
+plantpulse_poll_duration_seconds_count 2520
+plantpulse_poll_duration_seconds_sum 1.680515151000003
+plantpulse_poll_duration_seconds_bucket{le="0.0005"} 775
+plantpulse_poll_duration_seconds_bucket{le="0.001"} 2307
+plantpulse_poll_duration_seconds_bucket{le="0.0025"} 2515
+plantpulse_poll_duration_seconds_bucket{le="0.005"} 2520
+plantpulse_poll_duration_seconds_bucket{le="0.01"} 2520
+plantpulse_poll_duration_seconds_bucket{le="0.025"} 2520
+plantpulse_poll_duration_seconds_bucket{le="0.05"} 2520
+plantpulse_poll_duration_seconds_bucket{le="0.1"} 2520
+plantpulse_poll_duration_seconds_bucket{le="0.25"} 2520
+plantpulse_poll_duration_seconds_bucket{le="0.5"} 2520
+plantpulse_poll_duration_seconds_bucket{le="1"} 2520
+plantpulse_poll_duration_seconds_bucket{le="+Inf"} 2520
