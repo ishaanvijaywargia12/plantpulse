@@ -1,0 +1,170 @@
+{
+ "scenarios": 42,
+ "status": {
+  "ok": 39,
+  "no_diagnosis": 3
+ },
+ "root_cause_accuracy": {
+  "n": 42,
+  "ok": 26,
+  "rate": 0.6190476190476191
+ },
+ "root_cause_by_type": {
+  "bearing_wear": {
+   "n": 12,
+   "ok": 6,
+   "rate": 0.5
+  },
+  "overheat": {
+   "n": 12,
+   "ok": 6,
+   "rate": 0.5
+  },
+  "sensor_dropout": {
+   "n": 6,
+   "ok": 6,
+   "rate": 1.0
+  },
+  "stuck_value": {
+   "n": 6,
+   "ok": 3,
+   "rate": 0.5
+  },
+  "no_fault": {
+   "n": 6,
+   "ok": 5,
+   "rate": 0.8333333333333334
+  }
+ },
+ "root_cause_by_style": {
+  "alarm": {
+   "n": 12,
+   "ok": 9,
+   "rate": 0.75
+  },
+  "vague": {
+   "n": 12,
+   "ok": 10,
+   "rate": 0.8333333333333334
+  },
+  "early": {
+   "n": 12,
+   "ok": 2,
+   "rate": 0.16666666666666666
+  },
+  "healthy": {
+   "n": 6,
+   "ok": 5,
+   "rate": 0.8333333333333334
+  }
+ },
+ "signal_accuracy": {
+  "n": 42,
+  "ok": 30,
+  "rate": 0.7142857142857143
+ },
+ "machine_accuracy": {
+  "n": 42,
+  "ok": 39,
+  "rate": 0.9285714285714286
+ },
+ "citations_valid": {
+  "n": 42,
+  "ok": 39,
+  "rate": 0.9285714285714286
+ },
+ "citations_valid_first_try": {
+  "n": 42,
+  "ok": 38,
+  "rate": 0.9047619047619048
+ },
+ "citation_relevant": {
+  "n": 42,
+  "ok": 25,
+  "rate": 0.5952380952380952
+ },
+ "tool_calls": {
+  "mean": 3.1666666666666665,
+  "p50": 3,
+  "max": 4
+ },
+ "tool_errors": 0,
+ "llm_calls_mean": 3.880952380952381,
+ "tokens_total": {
+  "input_tokens": 306449,
+  "output_tokens": 84900,
+  "cache_read_input_tokens": 0,
+  "cache_creation_input_tokens": 0
+ },
+ "cost_usd_total": 0,
+ "seconds": {
+  "p50": 77.5,
+  "p90": 113.13
+ },
+ "confusion": [
+  {
+   "expected": "bearing_wear",
+   "predicted": "bearing_wear",
+   "n": 6
+  },
+  {
+   "expected": "bearing_wear",
+   "predicted": "no_fault",
+   "n": 5
+  },
+  {
+   "expected": "bearing_wear",
+   "predicted": "none",
+   "n": 1
+  },
+  {
+   "expected": "no_fault",
+   "predicted": "no_fault",
+   "n": 5
+  },
+  {
+   "expected": "no_fault",
+   "predicted": "none",
+   "n": 1
+  },
+  {
+   "expected": "overheat",
+   "predicted": "bearing_wear",
+   "n": 1
+  },
+  {
+   "expected": "overheat",
+   "predicted": "no_fault",
+   "n": 4
+  },
+  {
+   "expected": "overheat",
+   "predicted": "none",
+   "n": 1
+  },
+  {
+   "expected": "overheat",
+   "predicted": "overheat",
+   "n": 6
+  },
+  {
+   "expected": "sensor_dropout",
+   "predicted": "sensor_dropout",
+   "n": 6
+  },
+  {
+   "expected": "stuck_value",
+   "predicted": "sensor_dropout",
+   "n": 3
+  },
+  {
+   "expected": "stuck_value",
+   "predicted": "stuck_value",
+   "n": 3
+  }
+ ],
+ "agent": "ollama (qwen3:8b, local, thinking on)",
+ "split": "dev",
+ "max_prompt_tokens": 3341,
+ "num_ctx": 16384
+}

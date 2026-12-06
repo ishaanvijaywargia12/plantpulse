@@ -1,7 +1,8 @@
 # One-command entry points. Everything runs in Docker; no local toolchain needed.
 .PHONY: help env test test-sim test-collector test-ingest test-detect test-ingest-db up down \
         clean logs m1 m2 m3 m4 probe fault metrics outage outage-restart bench latency \
-        ingest-outage eval detect-live
+        ingest-outage eval detect-live test-copilot retrieval-eval copilot-baseline \
+        copilot-eval copilot-eval-local ask m5
 
 PROBE_SECONDS ?= 30
 SIM_API_PORT ?= 18080
@@ -15,6 +16,12 @@ help:
 	@echo "make m4              - tests, offline detector evaluation, live detection check (~45-75 min)"
 	@echo "make eval            - offline evaluation: train, tune on validation, score on test (~3 min)"
 	@echo "make detect-live     - live check: random faults for LIVE_MIN (30) minutes, scored"
+	@echo "make m5              - tests, retrieval eval, baseline and local-model copilot eval (free)"
+	@echo "make retrieval-eval  - score manual search (BM25) on labelled queries; no LLM"
+	@echo "make copilot-baseline - score the no-LLM lookup-table baseline on the scenarios"
+	@echo "make copilot-eval-local - score the copilot with a free local model (Ollama, qwen3:8b; slow)"
+	@echo "make copilot-eval    - score the copilot with Claude (needs ANTHROPIC_API_KEY; costs money)"
+	@echo "make ask Q=\"why did pump-01 alarm?\"  - ask the copilot about the live plant"
 	@echo "make probe           - measure MQTT traffic for PROBE_SECONDS (stack must be up)"
 	@echo "make fault M=pump-01 T=overheat D=120   - inject a fault by hand"
 	@echo "make metrics         - show the collector's Prometheus metrics"
@@ -28,7 +35,7 @@ help:
 env:
 	@scripts/init_env.sh
 
-test: test-sim test-collector test-ingest test-detect
+test: test-sim test-collector test-ingest test-detect test-copilot
 
 test-sim:
 	docker build -q -t plantpulse/sim:dev sim >/dev/null
@@ -46,6 +53,10 @@ test-ingest:
 test-detect:
 	docker build -q -f detect/Dockerfile -t plantpulse/detect:dev . >/dev/null
 	docker run --rm plantpulse/detect:dev python -m pytest -q -p no:cacheprovider
+
+test-copilot:
+	docker build -q -f copilot/Dockerfile -t plantpulse/copilot:dev . >/dev/null
+	docker run --rm --entrypoint python plantpulse/copilot:dev -m pytest -q -p no:cacheprovider
 
 # Integration test against the running TimescaleDB (as superuser; it deletes its own rows).
 test-ingest-db: env
@@ -96,6 +107,23 @@ eval:
 detect-live:
 	scripts/live_detect_check.sh
 
+retrieval-eval:
+	docker build -q -f copilot/Dockerfile -t plantpulse/copilot:dev . >/dev/null
+	docker run --rm plantpulse/copilot:dev retrieval-eval
+
+copilot-baseline:
+	scripts/copilot_eval.sh baseline
+
+copilot-eval:
+	scripts/copilot_eval.sh claude
+
+copilot-eval-local:
+	scripts/copilot_eval.sh ollama
+
+# Uses the native Ollama app by default (see compose.yaml, OLLAMA_URL).
+ask: env
+	docker compose --profile tools run --rm copilot ask "$(Q)"
+
 m1: test up probe
 	@echo "M1 OK: stack is up; 'make logs' to watch, 'make down' to stop."
 
@@ -112,3 +140,6 @@ m3: test up test-ingest-db
 # settling), so on a stack that just had faults the whole target can take over an hour.
 m4: test eval detect-live
 	@echo "M4 OK: offline report in results/m4/report.md; live check in results/m4-live-*/"
+
+m5: test retrieval-eval copilot-baseline copilot-eval-local
+	@echo "M5 OK: reports in results/m5-ollama/ and results/m5-baseline/"

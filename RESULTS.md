@@ -251,7 +251,98 @@ per machine), then the run waited for running faults to finish: 37.9 min scored.
   - The detect service resumed after the gap with no false alarm.
   - The script now prints the largest sample gap, so a future run flags this itself.
 
+## M5 — 2026-12-06
+
+### Tests
+- `make test-copilot`: 22 passed. They cover retrieval, the tool summaries and argument
+  validation, the fixture's time cut-off, the Ollama adapter, and the agent loop. The loop
+  tests use a scripted fake model to cover each stop reason, the citation refusals, tool
+  errors and the turn limit.
+- `make test-sim`: 17 passed (adds scheduled fault injection).
+- The live tools were checked against TimescaleDB as the `copilot` role. A DELETE through
+  that connection failed with `ReadOnlySqlTransaction`.
+
+### Retrieval alone (`make retrieval-eval`)
+Hand-written BM25 over 29 manual sections, scored on 24 labelled queries. The queries were
+written before retrieval was run, and not tuned afterwards.
+
+| hit@1 | hit@4 (what the tool returns) | recall@4 | MRR |
+|---|---|---|---|
+| 83% | 100% | 96% | 0.91 |
+
+All 4 queries where the top hit was wrong are paraphrases, for example "running hot"
+against a section titled "Overheating": the known weakness of lexical search. The relevant
+section was still in the top 4.
+
+### Copilot on labelled scenarios (`make copilot-eval-local`; `results/m5-*/`)
+**Setup:**
+- **Model:** qwen3:8b (4-bit, Apache-2.0) in the native Ollama app on this Mac (M5 Pro,
+  GPU). It costs $0, and no data leaves the machine.
+- **Scenarios:** each is 50 simulated minutes of the whole plant, with one injected fault or
+  none. The deployed M4 detectors produce the alarms, and the model sees nothing after
+  "now". Each split has 42 scenarios:
+  - 12 **alarm**: asked 60 s after an alarm, naming detector and signal;
+  - 12 **vague**: "something is up with X";
+  - 12 **early**: a physical fault has started but no alarm yet, with a neutral question;
+  - 6 **healthy**: the same neutral question, no fault.
+- **Grading:** root cause and affected signal are enums graded by code, with no LLM judge.
+  Citations count as valid when the answer cites at least one section and every cited
+  section was retrieved in that run.
+
+**Held-out test split (seeds 201/202), scored once with frozen code:**
+
+| | Root cause | Alarm | Vague | Early | Healthy | Signal | Citations valid (first try) | Cites an expected section |
+|---|---|---|---|---|---|---|---|---|
+| Lookup table, no LLM (`baseline.py`) | 71% (30/42) | 12/12 | 12/12 | 0/12 | 6/6 | 71% | – | – |
+| **Copilot, qwen3:8b** | **67% (28/42)** | **11/12** | **11/12** | **0/12** | **6/6** | 71% | 98% (90%) | 64% |
+
+- **Per run:** 3.2 tool calls and 3.9 model calls on average, 72 s median (120 s p90).
+  The largest prompt was 3368 tokens, against a 16k context.
+- **The copilot does not beat the lookup table on root cause.** Once a detector has
+  alarmed, the alarm already names the fault: the table gets 24/24 and the copilot 22/24.
+  The two misses:
+  - a stuck sensor labelled `sensor_dropout`;
+  - an overheat labelled `sensor_dropout`.
+- **What the copilot adds is the rest of the answer.** It explains the evidence, gives
+  actions from the manual, and cites the sections it used: 98% of answers cited only
+  retrieved sections, 90% on the first try. The table gives a label and nothing else.
+- **Neither catches a fault before the detectors do (early 0/12).** These faults are 15–70 s
+  old and below the alarm threshold: vibration about 1.1× normal, or temperature 1–2 °C up.
+  That is the size of a healthy machine's wander, and the model called them all
+  `no_fault`. It never called a healthy machine faulty (6/6).
+- **Failure modes seen:**
+  - **Tool call written as text:** 1 test run, 3 dev runs. The model wrote the
+    `submit_diagnosis` call as text instead of a tool call. The loop does not parse prose,
+    so these score as `no_diagnosis`.
+  - **Misquoted maintenance log:** in 1 dev run the summary claimed a regrease on a date
+    when the log records a coupling-insert replacement. Grounding checks the citations, not
+    every sentence.
+- **Not measured:**
+  - whether the recommended actions are good;
+  - a stronger model: the Claude path (`make copilot-eval`) is built but not run, to keep
+    M5 free;
+  - real plant data.
+
+#### Development on the dev split (seeds 101/102), before the test split was generated
+| Run | Change | Root cause | Alarm | Vague | Early | Healthy |
+|---|---|---|---|---|---|---|
+| Lookup table | – | 71% | 12/12 | 12/12 | 0/12 | 6/6 |
+| v1 | first run | 57% | 7/12 | 11/12 | 0/12 | 6/6 |
+| v2 | `get_alarms` gives the alarm's reason (bad quality / frozen for N samples / z) | 57% | 9/12 | 10/12 | 0/12 | 5/6 |
+| v3 | each root-cause enum value is defined in the tool schema | 62% | 9/12 | 10/12 | 2/12 | 5/6 |
+
+Why each change was made:
+- **v1 → v2:** in v1 the model compared stuck readings with the normal range and called
+  them healthy. With alarm reasons it read them as frozen, but labelled them
+  `sensor_dropout`, because the bare enum name read as "any sensor fault".
+- **v2 → v3:** v3 defined the enum values, which fixed part of that.
+
+Both changes are generic tool-design fixes: what an alarm list shows, and what a label
+means. Nothing was tuned to individual scenarios. The test split was generated and scored
+only after v3 was frozen.
+
 ## Not yet measured
 - Collector saturation above 80k msgs/s (needs more devices than one collector process can open)
 - Ingest saturation throughput (only catch-up after an outage is measured)
-- Copilot answer quality (M5)
+- Copilot with a stronger model (Claude path built, not run: it costs money)
+- Quality of the copilot's recommended actions (only their grounding in cited sections is checked)

@@ -59,6 +59,7 @@ services:
       INGEST_DB_PASSWORD: "${INGEST_DB_PASSWORD:?run scripts/init_env.sh}"
       GRAFANA_DB_PASSWORD: "${GRAFANA_DB_PASSWORD:?run scripts/init_env.sh}"
       DETECT_DB_PASSWORD: "${DETECT_DB_PASSWORD:?run scripts/init_env.sh}"
+      COPILOT_DB_PASSWORD: "${COPILOT_DB_PASSWORD:?run scripts/init_env.sh}"
     volumes:
       - ./deploy/timescaledb:/docker-entrypoint-initdb.d:ro
       - pg-data:/var/lib/postgresql/data
@@ -99,6 +100,44 @@ services:
     restart: unless-stopped
     stop_grace_period: 10s
 
+  # The maintenance copilot (M5) is a command, not a daemon: `make ask Q="..."` runs it once.
+  # The "tools" profile keeps it out of `docker compose up`.
+  copilot:
+    profiles: ["tools"]
+    build:
+      context: .                  # repo root: scenario generation uses sim + detect code
+      dockerfile: copilot/Dockerfile
+    image: plantpulse/copilot:dev
+    environment:
+      DB_HOST: timescaledb
+      DB_USER: copilot
+      DB_PASSWORD: "${COPILOT_DB_PASSWORD:?run scripts/init_env.sh}"
+      # Passed through from your shell (or a line you add to the git-ignored .env); never
+      # baked into the image.
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      COPILOT_MODEL: "${COPILOT_MODEL:-claude-opus-5-5}"
+      # Local LLM: by default the native Ollama app on this machine (uses the GPU); set
+      # OLLAMA_URL=http://ollama:11434 to use the local-llm profile's container instead.
+      OLLAMA_URL: "${OLLAMA_URL:-http://host.docker.internal:11434}"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-qwen3:8b}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # Docker Desktop provides it; Linux needs this
+    depends_on:
+      timescaledb: { condition: service_healthy }
+
+  # Alternative to the native app: Ollama in a container, CPU only (Docker on macOS has no
+  # GPU). Needs ~8 GB of Docker memory for qwen3:8b with a 16k context. Not started by
+  # default: `docker compose --profile local-llm up -d ollama` and OLLAMA_URL (see above).
+  ollama:
+    profiles: ["local-llm"]
+    image: ollama/ollama:0.40.21   # MIT
+    volumes:
+      - ollama-data:/root/.ollama   # model weights (~5 GB) survive restarts
+    ports:
+      - "127.0.0.1:${OLLAMA_HOST_PORT:-11435}:11434"   # 11434 is the native app's
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m        # keep the model loaded between eval questions
+
   prometheus:
     image: prom/prometheus:v3.16.0
     volumes:
@@ -128,3 +167,4 @@ volumes:
   pg-data:
   mosquitto-data:
   collector-buffer:
+  ollama-data:

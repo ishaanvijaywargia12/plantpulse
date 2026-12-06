@@ -44,6 +44,15 @@ class Dataset:
                 for r in self.ground_truth if r["event"] == "start"]
 
 
+@dataclass(frozen=True)
+class ScheduledFault:
+    at_s: float          # seconds after the start of the dataset
+    machine: str
+    fault_type: str
+    duration_s: float
+    signal: str | None = None  # sensor faults only; None = random signal
+
+
 def quantise(value: float | None, scale: float) -> float | None:
     """What the collector decodes after the value went through a u16 register."""
     raw = encode_value(value, scale)
@@ -57,15 +66,22 @@ def generate(
     tick_hz: float = 10.0,
     poll_ms: int = 500,
     epoch_ms: int = DEFAULT_EPOCH_MS,
+    inject: tuple[ScheduledFault, ...] = (),
 ) -> Dataset:
+    """inject: faults to start at fixed times (logged as "manual"), e.g. to build one
+    labelled scenario per fault type."""
     stream = io.StringIO()
     plant = Plant(GroundTruthLog(stream), seed, mean_fault_interval_s)
     dt = 1.0 / tick_hz
     ticks_per_poll = max(1, round(poll_ms / 1000 * tick_hz))
     n_ticks = int(hours * 3600 * tick_hz)
     samples: list[tuple[int, str, dict[str, float | None]]] = []
+    pending = sorted(inject, key=lambda f: f.at_s)
     for i in range(n_ticks):
         ts = epoch_ms + round(i * dt * 1000)
+        while pending and i * dt >= pending[0].at_s:
+            f = pending.pop(0)
+            plant.injector.inject(f.machine, f.fault_type, f.duration_s, ts, f.signal)
         reported = plant.step(ts, i * dt, dt)
         if i % ticks_per_poll == 0:
             for name, values in reported.items():

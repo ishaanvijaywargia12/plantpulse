@@ -1,7 +1,8 @@
-# Only the detect image builds from the repo root (it needs the simulator models to train
-# on). Allow-list what it uses; everything else, including .env, stays out of the context.
+# The detect and copilot images build from the repo root (they need the simulator models).
+# Allow-list what they use; everything else, including .env, stays out of the context.
 *
 !sim/plantsim
 !detect
+!copilot
 **/__pycache__
 **/.pytest_cache

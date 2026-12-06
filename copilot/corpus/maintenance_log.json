@@ -1,0 +1,11 @@
+[
+  {"date": "2026-08-14", "machine": "pump-01", "work": "Replaced mechanical seal; alignment checked after reassembly.", "by": "mechanical"},
+  {"date": "2026-10-02", "machine": "pump-01", "work": "Regreased DE and NDE bearings, 12 g each.", "by": "mechanical"},
+  {"date": "2026-11-20", "machine": "pump-01", "work": "Temperature transmitter connector reseated after intermittent bad-quality readings.", "by": "instrumentation"},
+  {"date": "2026-07-09", "machine": "motor-01", "work": "Cleaned fan cover and cooling fins; compressor room extraction fan belt replaced.", "by": "electrical"},
+  {"date": "2026-09-28", "machine": "motor-01", "work": "Regreased both bearings, 20 g each.", "by": "mechanical"},
+  {"date": "2026-12-01", "machine": "motor-01", "work": "Coupling insert replaced; laser alignment within tolerance.", "by": "mechanical"},
+  {"date": "2026-06-18", "machine": "conveyor-01", "work": "Gearbox oil changed.", "by": "mechanical"},
+  {"date": "2026-10-30", "machine": "conveyor-01", "work": "Belt re-tensioned; drive pulley lagging inspected, 70% remaining.", "by": "mechanical"},
+  {"date": "2026-11-27", "machine": "conveyor-01", "work": "Speed sensor bracket tightened after loose mounting found.", "by": "instrumentation"}
+]

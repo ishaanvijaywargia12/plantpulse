@@ -1,0 +1,142 @@
+{
+ "scenarios": 42,
+ "status": {
+  "ok": 42
+ },
+ "root_cause_accuracy": {
+  "n": 42,
+  "ok": 30,
+  "rate": 0.7142857142857143
+ },
+ "root_cause_by_type": {
+  "bearing_wear": {
+   "n": 12,
+   "ok": 6,
+   "rate": 0.5
+  },
+  "overheat": {
+   "n": 12,
+   "ok": 6,
+   "rate": 0.5
+  },
+  "sensor_dropout": {
+   "n": 6,
+   "ok": 6,
+   "rate": 1.0
+  },
+  "stuck_value": {
+   "n": 6,
+   "ok": 6,
+   "rate": 1.0
+  },
+  "no_fault": {
+   "n": 6,
+   "ok": 6,
+   "rate": 1.0
+  }
+ },
+ "root_cause_by_style": {
+  "alarm": {
+   "n": 12,
+   "ok": 12,
+   "rate": 1.0
+  },
+  "vague": {
+   "n": 12,
+   "ok": 12,
+   "rate": 1.0
+  },
+  "early": {
+   "n": 12,
+   "ok": 0,
+   "rate": 0.0
+  },
+  "healthy": {
+   "n": 6,
+   "ok": 6,
+   "rate": 1.0
+  }
+ },
+ "signal_accuracy": {
+  "n": 42,
+  "ok": 30,
+  "rate": 0.7142857142857143
+ },
+ "machine_accuracy": {
+  "n": 42,
+  "ok": 42,
+  "rate": 1.0
+ },
+ "citations_valid": {
+  "n": 42,
+  "ok": 0,
+  "rate": 0.0
+ },
+ "citations_valid_first_try": {
+  "n": 42,
+  "ok": 0,
+  "rate": 0.0
+ },
+ "citation_relevant": {
+  "n": 42,
+  "ok": 0,
+  "rate": 0.0
+ },
+ "tool_calls": {
+  "mean": 1.2857142857142858,
+  "p50": 1,
+  "max": 2
+ },
+ "tool_errors": 0,
+ "llm_calls_mean": 0.0,
+ "tokens_total": {
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "cache_read_input_tokens": 0,
+  "cache_creation_input_tokens": 0
+ },
+ "cost_usd_total": 0,
+ "seconds": {
+  "p50": 0.0,
+  "p90": 0.03
+ },
+ "confusion": [
+  {
+   "expected": "bearing_wear",
+   "predicted": "bearing_wear",
+   "n": 6
+  },
+  {
+   "expected": "bearing_wear",
+   "predicted": "no_fault",
+   "n": 6
+  },
+  {
+   "expected": "no_fault",
+   "predicted": "no_fault",
+   "n": 6
+  },
+  {
+   "expected": "overheat",
+   "predicted": "no_fault",
+   "n": 6
+  },
+  {
+   "expected": "overheat",
+   "predicted": "overheat",
+   "n": 6
+  },
+  {
+   "expected": "sensor_dropout",
+   "predicted": "sensor_dropout",
+   "n": 6
+  },
+  {
+   "expected": "stuck_value",
+   "predicted": "stuck_value",
+   "n": 6
+  }
+ ],
+ "agent": "baseline (lookup table, no LLM)",
+ "split": "test"
+}

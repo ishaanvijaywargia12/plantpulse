@@ -195,3 +195,17 @@ def test_random_faults_can_be_switched_on_and_off_at_runtime():
     for t in range(2000, 3000):
         inj.maybe_start_random(t * 100, 0.1)
     assert inj.active() == []
+
+
+def test_offline_generator_injects_scheduled_faults():
+    from plantsim.offline import ScheduledFault, generate
+
+    ds = generate(0.1, seed=3, mean_fault_interval_s=None,
+                  inject=(ScheduledFault(120.0, "motor-01", "stuck_value", 30.0, "current_a"),))
+    (f,) = ds.faults()
+    assert (f["machine"], f["type"], f["signal"], f["source"]) == \
+        ("motor-01", "stuck_value", "current_a", "manual")
+    assert f["start_ts_ms"] - ds.samples[0][0] == 120_000
+    inside = {v["current_a"] for ts, m, v in ds.samples
+              if m == "motor-01" and f["start_ts_ms"] < ts < f["end_ts_ms"]}
+    assert len(inside) == 1  # frozen at one value
