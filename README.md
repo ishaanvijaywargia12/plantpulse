@@ -1,54 +1,215 @@
 # PlantPulse
 
-Industrial-IoT telemetry with an AI maintenance copilot: a simulated plant on Modbus TCP, a
-C++20 edge collector publishing over MQTT, an ingest service writing to TimescaleDB, Grafana
-dashboards, anomaly detection scored against fault ground truth, and an LLM maintenance
-copilot (tool calling + retrieval over the plant's manuals, with citations). See [PLAN.md](PLAN.md).
+An industrial-IoT telemetry stack you can run on a laptop: a C++20 edge collector reads PLC registers over
+Modbus TCP and ships them through MQTT into TimescaleDB, with anomaly detection and a local-LLM maintenance
+copilot on top. Every component is load-tested or scored against ground truth, and the results include the
+ones that did not go its way.
 
-Needs only Docker. The copilot also needs an LLM: by default the free
-[Ollama](https://ollama.com/download) app running `qwen3:8b` on this machine, or the Claude API
-with `ANTHROPIC_API_KEY` set (`--llm claude`, `make copilot-eval`; costs money).
+![C++20](https://img.shields.io/badge/C%2B%2B-20-blue) ![Python](https://img.shields.io/badge/Python-3.12-blue)
+![Docker Compose](https://img.shields.io/badge/runs%20in-Docker%20Compose-informational)
 
-```bash
-make test     # simulator, ingest, detect, copilot pytest; collector GoogleTest (ASan/UBSan and TSan builds)
-make m1       # tests, start the stack, run the end-to-end MQTT probe
-make m3       # tests, stack, DB integration test, sample→DB latency report
-make eval     # anomaly detectors: train, tune on validation, score on a 7-day test set (~3 min)
-make detect-live     # random faults in the live plant for 30 min, alarms scored (~1 h)
-make ask Q="What is wrong with pump-01?"   # ask the copilot about the live plant
-make retrieval-eval  # score manual search on labelled queries (no LLM)
-make copilot-baseline     # lookup-table baseline on the 42 labelled scenarios (no LLM)
-make copilot-eval-local   # score the copilot on the scenarios with the local model
-make fault M=pump-01 T=bearing_wear D=300   # inject a fault (types: bearing_wear, overheat, sensor_dropout, stuck_value)
-make metrics  # collector's Prometheus metrics (also at http://localhost:9464/metrics)
-make outage   # stop the broker for 30 s under load; prove zero loss (store-and-forward)
-make outage-restart  # same, and restart the collector mid-outage (backlog must survive on disk)
-make bench    # throughput sweep with a libmodbus bench PLC (~6 min)
-make latency  # sample→DB latency percentiles from TimescaleDB
-make ingest-outage   # stop ingest for 2 min under load; prove zero loss, measure catch-up
-make logs
-make down
+## Highlights
+
+- **80k msgs/s with zero loss** from 800 simulated devices on about 3.2 cores, after tracing a 33k msgs/s ceiling
+  to libmosquitto's default in-flight window.
+- **Zero messages lost** across a 30 s broker outage, including a collector restart mid-outage
+  (disk-backed store-and-forward with CRC32 crash recovery).
+- **Collector-to-database p50 latency cut from 51 ms to 27 ms** by tracing a stall to Nagle's algorithm
+  interacting with delayed ACKs.
+- **Anomaly detection: 100% precision, 98.2% recall, zero false alarms** on a held-out simulated week with 904
+  injected faults.
+- **LLM copilot vs a no-LLM lookup table: 67% vs 71% root-cause accuracy.** The copilot does not beat the
+  baseline on root cause; what it adds is evidence, actions and citations. All data is simulated.
+
+## What it does
+
+- **Simulated plant** (Python, pymodbus): a pump, a motor and a conveyor exposed as Modbus TCP servers, with
+  physics-based temperature, vibration, current and RPM. A seeded fault injector (bearing wear, overheating,
+  sensor dropout, stuck value) writes ground truth to a file the data path never reads.
+- **Edge collector** (C++20): polls every device on a fixed schedule through a thread pool, decodes registers
+  and publishes JSON over MQTT QoS 1. If the broker is down it spills to a disk log and replays in order.
+- **Ingest** (Python): MQTT v5 to a TimescaleDB hypertable with batched, idempotent inserts; it acknowledges a
+  message only after the row is committed.
+- **Detection** (Python): sensor-health rules plus EWMA z-scores, writing alarms to an `anomalies` table.
+- **Maintenance copilot** (Python): a hand-written tool-calling loop over alarms, telemetry, BM25 search of the
+  plant's manuals and the maintenance log. It runs on a local Qwen3-8B through Ollama, connects to the
+  database as a read-only role, and refuses answers that cite sections it never retrieved.
+- **Observability**: Prometheus metrics from the collector and ingest; Grafana dashboards provisioned as code.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph plant ["Simulated plant - Python"]
+        SIM["pump-01, motor-01, conveyor-01<br/>Modbus TCP servers"]
+        GT["Fault ground truth<br/>ground_truth.jsonl"]
+    end
+    subgraph edge ["Edge collector - C++20"]
+        POLL["Scheduler + thread pool"]
+        FWD["Forwarder"]
+        DISK["Disk buffer<br/>segmented log, CRC32"]
+    end
+    SIM -->|"Modbus TCP"| POLL
+    POLL -->|"bounded queue"| FWD
+    FWD -->|"broker down"| DISK
+    DISK -->|"replay in order"| FWD
+    FWD -->|"MQTT QoS 1"| MQ["Mosquitto"]
+    MQ -->|"MQTT v5, ack after commit"| ING["Ingest - Python"]
+    ING --> DB["TimescaleDB"]
+    DB --> DET["Detector<br/>rules + EWMA"]
+    DET -->|"alarms"| DB
+    DB --> GRAF["Grafana"]
+    DB -->|"read-only role"| COP["Maintenance copilot<br/>tool loop + BM25"]
+    LLM["Qwen3-8B via Ollama"] --- COP
+    GT -.->|"scoring only"| DET
 ```
 
-`make up` first runs `scripts/init_env.sh`, which writes random database and Grafana passwords
-to a git-ignored `.env`.
+Design decisions:
 
-| URL (localhost only) | What |
+- **One in-flight poll per device.** A libmodbus context is not thread-safe, so a late tick is skipped and
+  counted as an overrun rather than queued. Under overload the data gets coarser instead of building a backlog.
+- **Store-and-forward on disk, not in memory.** A segmented append-only log with CRC32 records survives a
+  collector restart; a size cap (256 MiB by default) evicts the oldest data instead of filling the disk.
+- **At-least-once end to end.** QoS 1 from the collector, PUBACK from ingest only after commit, and
+  `ON CONFLICT` inserts so a resend never creates a duplicate row.
+- **Ground truth never enters the data path.** Fault state goes only to `ground_truth.jsonl`, so detectors and
+  the copilot cannot see the answer.
+- **Root cause is graded by code, not by an LLM judge.** The copilot ends with a `submit_diagnosis` tool call
+  whose root cause and signal are enums, so every scenario has an exact right or wrong answer.
+
+Design notes: [simulator](docs/design/simulator.md), [collector](docs/design/collector.md),
+[storage and dashboards](docs/design/pipeline.md), [anomaly detection](docs/design/detection.md),
+[maintenance copilot](docs/design/copilot.md).
+
+## Results
+
+All numbers were measured on one machine (Apple M5 Pro, 24 GB; Docker Desktop linux/arm64 VM) with the
+command shown. Full tables, setups and caveats: [RESULTS.md](RESULTS.md). Raw outputs: `results/`.
+
+| Result | Value | How it was measured | Evidence |
+|---|---|---|---|
+| Collector throughput | 79,921 acked msgs/s of 80,000 offered, 0 dropped, ~322% CPU | `make bench`: libmodbus bench PLC, 800 devices polled every 10 ms, 16 workers, 30 s window, broker PUBACK counts | [RESULTS.md, M2](RESULTS.md#throughput-make-bench), `results/bench-sweep-final.csv` |
+| In-flight bottleneck | 32,954 msgs/s at libmosquitto's default of 20 in-flight; full rate at 200 | Same sweep, max_inflight 20 vs 200 vs 1000 | `results/bench-max-inflight.csv` |
+| Broker outage | 0 sequence gaps, 1 QoS 1 duplicate; 0 gaps with a collector restart mid-outage | `make outage`, `make outage-restart`: 3 devices at 100 ms, broker stopped 30 s, 80 s probe | `results/outage-broker-30s*/summary.json` |
+| Backlog drain | within one 0.5 s metrics sample of reconnecting | Collector metrics sampled every 0.5 s | same |
+| Ingest outage | 40,008 readings produced, 40,008 rows stored, 0 gaps, 0 duplicates; 36,765-row backlog written in 2.26 s | `make ingest-outage`: 300 msgs/s, ingest stopped 120 s | `results/ingest-outage-20261205-231631/` |
+| Collector to DB latency | p50 27.0 ms, p99 34.9 ms (was 51.2 / 63.3 ms) | `scripts/latency_report.sh`, 3 machines at 500 ms, 20 ms batch wait, broker `TCP_NODELAY` off vs on | `results/latency/` |
+| Detection, deployed rules + EWMA | precision 100%, recall 98.2%, 0 false alarms per machine-day | `make eval`: thresholds tuned on a 72 h validation split, scored once on a 168 h x 3 machine test split with 904 faults | `results/m4/report.md` |
+| Detection, Isolation Forest | precision 69.6%, recall 39.7%, 48.4 false alarms per machine-day | same split | `results/m4/report.md` |
+| Time to detect, p50 | sensor dropout 1.2 s, overheat 25 s, bearing wear 107 s | same split | `results/m4/report.md` |
+| Live end-to-end detection | 7 of 9 faults, 8 alarms, 0 false | `make detect-live`: full pipeline, 37.9 min scored. Small sample | `results/m4-live-20261206-012446/` |
+| Retrieval (BM25) | hit@4 100%, hit@1 83%, MRR 0.91 | `make retrieval-eval`: 24 labelled queries written before retrieval ran | [RESULTS.md, M5](RESULTS.md#retrieval-alone-make-retrieval-eval) |
+| Copilot root cause, overall | **67%** (28/42); lookup-table baseline **71%** (30/42) | `make copilot-eval-local` and `make copilot-baseline`: 42 held-out simulated scenarios (seeds 201/202), scored once with frozen code | `results/m5-ollama/report.md`, `results/m5-baseline/report.md` |
+| Copilot after an alarm | 22/24 (baseline 24/24) | alarm and vague questions | same |
+| Copilot before any alarm | 0/12 (baseline 0/12) | fault started, below detector threshold | same |
+| Copilot on healthy machines | 6/6, no false calls | same | same |
+| Copilot citations | 98% cite only retrieved sections (90% on first try) | checked by the loop and the scorer | `results/m5-ollama/report.md` |
+
+What the numbers do and do not show:
+
+- **80k msgs/s is the ceiling of the benchmark, not a measured collector saturation point** (800 devices x
+  100 Hz). With 4 workers polling saturates at about 60k polls/s and the scheduler skips ticks instead of
+  queueing them.
+- **libmodbus uses `select()`**, which aborts a process on a file descriptor of 1024 or more. The first sweep
+  crashed the bench PLC; the collector now refuses configs above 900 devices.
+- **Isolation Forest lost because its scores saturate**: a bearing at 3-4x normal vibration scored below the
+  healthy maximum. Catching faults required a threshold below that maximum, costing about 48 false alarms per
+  machine-day. Development also found an EWMA variance-creep bug (recovery tails learned as normal), fixed
+  with a learning holdoff after alarms; that split was then retired and a fresh test split scored.
+- **The copilot does not beat the lookup table on root cause.** Once a detector alarms, the alarm already names
+  the fault. The copilot's value is the explanation, the manual-based actions and the citations; the table gives
+  a label and nothing else. Neither catches a fault before the detectors do.
+- Copilot runs average 3.2 tool calls and 72 s median on the local model, at $0 and with no data leaving the
+  machine. Copilot development history (dev split 57% to 62%, two generic tool-design fixes before the test
+  split was generated) is in [RESULTS.md](RESULTS.md#development-on-the-dev-split-seeds-101102-before-the-test-split-was-generated).
+
+## Quickstart
+
+Needs Docker. The copilot also needs an LLM: by default the [Ollama](https://ollama.com/download) app running
+`qwen3:8b` on the host (`OLLAMA_URL` overrides the address). A Claude backend is built (`make copilot-eval`,
+needs `ANTHROPIC_API_KEY`) but has not been run.
+
+```bash
+make up       # writes random DB/Grafana passwords to a git-ignored .env, starts the stack, runs migrations
+make m1       # tests, stack, end-to-end MQTT probe
+make fault M=pump-01 T=bearing_wear D=300   # inject a fault: bearing_wear, overheat, sensor_dropout, stuck_value
+make ask Q="What is wrong with pump-01?"    # ask the copilot about the live plant
+make down     # stop (keeps data); make clean also deletes volumes
+```
+
+Reproduce the results:
+
+```bash
+make bench               # collector throughput sweep (~6 min)
+make outage              # broker down 30 s under load, zero-loss check
+make outage-restart      # same, with a collector restart mid-outage
+make ingest-outage       # ingest down 2 min under load, zero-loss check and catch-up
+make latency             # sample-to-DB latency percentiles (stack must be up)
+make eval                # detectors: train, tune on validation, score on the test week (~3 min)
+make detect-live         # random faults in the live plant for 30 min, alarms scored (~1 h)
+make retrieval-eval      # BM25 manual search on labelled queries (no LLM)
+make copilot-baseline    # lookup-table baseline on the 42 scenarios (no LLM)
+make copilot-eval-local  # copilot on the 42 scenarios with the local model (slow)
+```
+
+Local endpoints: Grafana http://localhost:3000 (*Plant overview*, *Pipeline health*), Prometheus
+http://localhost:9090, collector metrics http://localhost:9464/metrics, TimescaleDB `localhost:5433`,
+fault API http://localhost:18080 (`SIM_API_PORT`), MQTT `localhost:1883` (`MQTT_HOST_PORT`). Poll rate:
+`POLL_INTERVAL_MS=100 make up`. Raw telemetry: `docker compose exec mosquitto mosquitto_sub -t 'plantpulse/#' -v`.
+
+## Tests
+
+```bash
+make test   # every suite, each in its own Docker image
+```
+
+Counts as recorded in [RESULTS.md](RESULTS.md) at the last milestone (not re-run for this README):
+
+| Suite | Command | Count |
+|---|---|---|
+| Collector (GoogleTest) | `make test-collector` | 42, run twice: under ASan+UBSan and under TSan |
+| Simulator (pytest) | `make test-sim` | 17 |
+| Ingest (pytest) | `make test-ingest` | 16 passed, 1 skipped (DB integration test; run it with `make test-ingest-db` against the running stack) |
+| Detection (pytest) | `make test-detect` | 18 |
+| Copilot (pytest) | `make test-copilot` | 22, including a scripted fake model for each loop stop reason |
+
+## Tech stack
+
+| Area | Tools |
 |---|---|
-| http://localhost:3000 | Grafana: *Plant overview* and *Pipeline health* (anonymous read-only; admin password in `.env`) |
-| http://localhost:9090 | Prometheus |
-| http://localhost:9464/metrics | Collector metrics (ingest exports on :9465 inside the network) |
-| `localhost:5433` | TimescaleDB |
-| http://localhost:18080 | Fault API (`SIM_API_PORT`): `POST /faults`, `POST /random_faults` |
-| `localhost:1883` | MQTT (`MQTT_HOST_PORT`) |
+| Edge collector | C++20 (`std::jthread`, atomics, RAII), CMake, libmodbus, libmosquitto, prometheus-cpp, nlohmann/json, GoogleTest, ASan/UBSan/TSan |
+| Protocols | Modbus TCP, MQTT QoS 1 (Mosquitto; MQTT v5 persistent sessions for ingest) |
+| Simulator, ingest, detection, copilot | Python 3.12, pymodbus, paho-mqtt, psycopg, NumPy, scikit-learn |
+| Storage and monitoring | TimescaleDB (OSS), Prometheus, Grafana (dashboards as code) |
+| LLM | Qwen3-8B (4-bit) via Ollama; hand-written tool loop and BM25, no agent framework |
+| Runtime | Docker, Docker Compose |
 
-Poll rate: `POLL_INTERVAL_MS=100 make up`.
+## Limitations
 
-Watch the raw telemetry:
+- **All data is simulated.** The plant, its noise (Gaussian) and its load profiles are simple models. Zero false
+  alarms in a simulated week says nothing about a real plant.
+- **Copilot**: evaluated on 42 held-out simulated scenarios with one local model. The Claude path is built but
+  not run. The quality of recommended actions is not measured, only their grounding in cited sections. The
+  model sometimes writes its final tool call as prose (1 test run), which scores as no diagnosis.
+- **Not measured**: collector saturation above 80k msgs/s, ingest saturation throughput (only catch-up after an
+  outage).
+- **Planned, not built**: OPC UA, Kubernetes (k3d), OpenTelemetry, and CI. No CI has run; tests run locally
+  through `make test`.
+- Single-machine results, each run once; no repeated-run variance is reported.
 
-```bash
-docker compose exec mosquitto mosquitto_sub -t 'plantpulse/#' -v
+## Repository layout
+
+```
+collector/   C++20 edge collector, GoogleTest suite, libmodbus bench PLC (tools/bench_plc.cpp)
+sim/         plant simulator, fault injector, MQTT probe
+ingest/      MQTT -> TimescaleDB ingest service
+detect/      rules, EWMA, Isolation Forest, scoring against ground truth
+copilot/     tool loop, retrieval, scenarios, baseline, eval; corpus/ holds the manuals written for the repo
+deploy/      Mosquitto, TimescaleDB schema, Prometheus, Grafana provisioning
+bench/       throughput benchmark
+scripts/     outage, latency, eval and migration scripts
+results/     raw outputs behind RESULTS.md
+docs/design/ design notes per component
 ```
 
-- Design notes: [simulator](docs/design/simulator.md), [collector](docs/design/collector.md), [storage and dashboards](docs/design/pipeline.md), [anomaly detection](docs/design/detection.md), [maintenance copilot](docs/design/copilot.md)
-- Measured numbers: [RESULTS.md](RESULTS.md); raw outputs in `results/`
+Roadmap and milestone status: [PLAN.md](PLAN.md).
