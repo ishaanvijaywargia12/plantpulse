@@ -121,5 +121,4 @@ deploy/         broker, TimescaleDB schema, Prometheus and Grafana provisioning 
 tools/          probes and benchmark scripts
 docs/design/    one short design note per component
 RESULTS.md      measured numbers only
-RESUME_NOTES.md resume bullets with verification status
 ```
