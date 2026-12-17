@@ -3,11 +3,11 @@
 # the detect service from TimescaleDB, scored against the simulator's ground truth with the
 # same code as the offline evaluation.
 #
-#  1. Wait until the plant has run fault-free long enough: 11 min of history for the
-#     EWMA warm-up, plus 15 min after the last fault for temperatures to settle. The
+#  1. Wait until the plant has run fault-free long enough: 11 min of history for
+#     detect to replay, plus 15 min after the last fault for temperatures to settle. The
 #     simulator process itself must be up for 11 min too: rows from before a restart would
-#     give the warm-up a discontinuity (thermal state and load phase reset).
-#  2. Restart detect (it warms up on that healthy history), then switch random faults on.
+#     give the replay a discontinuity (thermal state and load phase reset).
+#  2. Restart detect (it replays that healthy history), then switch random faults on.
 #  3. After LIVE_MIN minutes switch them off, wait for running faults to finish, and score.
 #
 # usage: scripts/live_detect_check.sh   (env: LIVE_MIN=30 FAULT_INTERVAL_S=300)

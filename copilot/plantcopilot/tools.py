@@ -54,7 +54,8 @@ TOOL_DEFS = [
     {"name": "get_alarms", "strict": True,
      "description": "List alarms raised by the anomaly detectors that were open at any time in "
                     "the last `minutes`. Each alarm names the detector (rules = signal quality, "
-                    "ewma = statistical deviation), the blamed signal, the reason it was raised, "
+                    "ewma = statistical deviation, limit = vibration above a fixed "
+                    "level), the blamed signal, the reason it was raised, "
                     "when it started, when it was raised and whether it is still open.",
      "input_schema": _schema({"machine": {"type": "string", "enum": [*MACHINES, "all"]},
                               "minutes": _MINUTES})},
@@ -164,6 +165,9 @@ def alarm_reason(detector: str, peak: float | None) -> str:
                 f"({peak * POLL_S:.0f} s), longer than any healthy run")
     if detector == "ewma" and peak is not None and math.isfinite(peak):
         return f"deviation: up to {peak:.1f} standard deviations from the recent normal level"
+    if detector == "limit" and peak is not None:
+        return (f"level: 60 s mean vibration up to {peak:.1f} mm/s, above this machine's limit "
+                "(twice its healthy level, at most 4.5 mm/s)")
     return f"{detector} alarm"
 
 

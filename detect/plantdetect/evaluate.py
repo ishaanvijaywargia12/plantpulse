@@ -2,10 +2,11 @@
 
     train       24 h, no faults, seed 11   -> flatline lengths, Isolation Forest models
     validation  72 h, faults, seed 22      -> choose EWMA (half-life, z) and IF factor
-    test       168 h, faults, seed 44      -> the reported numbers; never used for choices
+    test        168 h, faults, seed 55     -> the reported numbers; never used for choices
+    slow wear   bearing faults of 0.5-24 h -> is gradual wear seen, and how late?
 
-(Seed 33 was the first test split. It was used to diagnose two problems, so it is no longer
-unseen data; see results/m4/dev-seed33/.)
+(Seeds 33 and 44 were earlier test splits. The detectors were changed after each was scored, so
+neither is unseen data any more; see results/m4/dev-seed33/ and dev-seed44/.)
 
 Random faults arrive per machine as a Poisson process (mean 30 min between faults on an
 idle machine), with type and duration drawn as in the live simulator. Thresholds are chosen
@@ -27,21 +28,24 @@ import numpy as np
 
 from plantsim import faults as simfaults
 from plantsim.machines import DEFAULT_MACHINES
-from plantsim.offline import generate
+from plantsim.offline import ScheduledFault, generate
 
 from .events import Alarm, run_offline
 from .ewma import Ewma
 from .iforest import IForestDetector
+from .limits import VIBRATION, VibrationLimit
 from .rules import Rules
 from .scoring import Fault, score
 from .series import Decisions, Series
 from .train import Models, by_machine, generate_training_data, train
 
 VAL = dict(hours=72, seed=22, mean_fault_interval_s=1800)
-TEST = dict(hours=168, seed=44, mean_fault_interval_s=1800)
-WARMUP_S = 600                       # EWMA warm-up (1200 samples at 2 Hz)
+TEST = dict(hours=168, seed=55, mean_fault_interval_s=1800)
+HISTORY_S = 600                      # the live service replays this much at start
 K, CLEAR_S = 3, 30.0                 # debounce and hold (events.py)
 PHYSICAL = ("bearing_wear", "overheat")
+SLOW_WEAR_HOURS = (0.5, 1, 3, 6, 24)
+SLOW_WEAR_SEEDS = (201, 202, 203)
 EWMA_GRID = [(hl, z) for hl in (300.0, 1800.0) for z in (3.0, 4.0, 5.0, 6.0, 8.0, 10.0)]
 IF_GRID = (0.9, 0.95, 1.0, 1.05, 1.1, 1.2, 1.3, 1.5)
 
@@ -63,7 +67,7 @@ class Split:
         self.faults = [Fault(f["machine"], f["type"], f["signal"], f["start_ts_ms"],
                              f["end_ts_ms"]) for f in ds.faults()]
         self.spans = {m: (int(s.ts_ms[0]), int(s.ts_ms[-1])) for m, s in self.series.items()}
-        self.scored_from = {m: t0 + WARMUP_S * 1000 for m, (t0, _) in self.spans.items()}
+        self.scored_from = {m: t0 for m, (t0, _) in self.spans.items()}
 
     def score(self, alarms: list[Alarm]) -> dict:
         return score(alarms, self.faults, self.spans, self.scored_from, after_effect_s())
@@ -88,9 +92,37 @@ def run_rules(models: Models, split: Split) -> list[Alarm]:
                                 for m, s in split.series.items()}, split)
 
 
-def run_ewma(hl: float, z: float, split: Split) -> list[Alarm]:
-    return alarms_for("ewma", {m: Ewma(hl, z, warmup=WARMUP_S * 2).update(s)
+def run_ewma(models: Models, hl: float, z: float, split: Split) -> list[Alarm]:
+    return alarms_for("ewma", {m: Ewma(hl, z, baseline=models.baseline[m]).update(s)
                                for m, s in split.series.items()}, split)
+
+
+def run_limit(models: Models, split: Split) -> list[Alarm]:
+    return alarms_for("limit", {m: VibrationLimit(models.baseline[m][0][VIBRATION]).update(s)
+                                for m, s in split.series.items()}, split)
+
+
+def slow_wear(models: Models, hl: float, z: float) -> list[dict]:
+    """One bearing fault per machine and seed, growing to 4x vibration over `hours`. Records the
+    vibration multiplier at which each detector first alarmed, None if it never did."""
+    rows = []
+    for hours in SLOW_WEAR_HOURS:
+        for seed in SLOW_WEAR_SEEDS:
+            ds = generate(hours + 0.5, seed, None, inject=tuple(
+                ScheduledFault(600, spec.name, "bearing_wear", hours * 3600)
+                for spec in DEFAULT_MACHINES))
+            for m, s in by_machine(ds.samples).items():
+                start = int(s.ts_ms[0]) + 600_000
+                end = start + int(hours * 3_600_000)
+                row = {"hours": hours, "seed": seed, "machine": m}
+                for name, det in (("ewma", Ewma(hl, z, baseline=models.baseline[m])),
+                                  ("limit", VibrationLimit(models.baseline[m][0][VIBRATION]))):
+                    raised = [a.raise_ts for a in run_offline(m, name, s, det.update(s), K, CLEAR_S)
+                              if start <= a.raise_ts <= end]
+                    row[name] = (bearing_multiplier((raised[0] - start) / (end - start))
+                                 if raised else None)
+                rows.append(row)
+    return rows
 
 
 def if_scores(models: Models, split: Split) -> dict[str, Decisions]:
@@ -166,6 +198,25 @@ def markdown(results: list[dict], chosen: dict, counts: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def slow_wear_markdown(rows: list[dict]) -> str:
+    def cell(found: list[float | None]) -> str:
+        seen = [x for x in found if x is not None]
+        return f"{len(seen)}/{len(found)}" + (
+            f" · {min(seen):.1f}-{max(seen):.1f}x" if seen else "")
+
+    lines = ["Bearing wear by how long it takes to reach 4x vibration: faults detected before that "
+             "point, and the vibration (times healthy) when the alarm was raised.", "",
+             "| Wear spread over | EWMA alone | Limit alone | Either (deployed) |",
+             "|---|---|---|---|"]
+    for hours in SLOW_WEAR_HOURS:
+        sel = [r for r in rows if r["hours"] == hours]
+        either = [min((x for x in (r["ewma"], r["limit"]) if x is not None), default=None)
+                  for r in sel]
+        lines.append(f"| {hours:g} h | {cell([r['ewma'] for r in sel])} | "
+                     f"{cell([r['limit'] for r in sel])} | {cell(either)} |")
+    return "\n".join(lines) + "\n"
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="offline detector evaluation")
     ap.add_argument("--out", type=Path, required=True)
@@ -180,7 +231,7 @@ def main() -> None:
     val = Split(**VAL)
     tuning = {"ewma": [], "iforest": []}
     for hl, z in EWMA_GRID:
-        r = val.score(run_ewma(hl, z, val))
+        r = val.score(run_ewma(models, hl, z, val))
         tuning["ewma"].append({"half_life_s": hl, "z": z, "key": tune_key(r),
                                "precision": r["precision"], "physical_recall":
                                sum(r["by_type"].get(t, {}).get("detected", 0) for t in PHYSICAL)})
@@ -194,28 +245,32 @@ def main() -> None:
     best_i = max(tuning["iforest"], key=lambda x: x["key"])
     chosen = {"ewma_half_life_s": best_e["half_life_s"], "ewma_z": best_e["z"],
               "iforest_factor": best_i["factor"], "debounce_k": K, "clear_s": CLEAR_S,
-              "warmup_s": WARMUP_S}
+              "warmup_s": HISTORY_S}
 
     test = Split(**TEST)
     rules = run_rules(models, test)
-    ewma = run_ewma(chosen["ewma_half_life_s"], chosen["ewma_z"], test)
+    ewma = run_ewma(models, chosen["ewma_half_life_s"], chosen["ewma_z"], test)
+    limit = run_limit(models, test)
     iforest = run_iforest(models, if_scores(models, test), chosen["iforest_factor"], test)
     results = [summarise(n, test.score(al)) for n, al in [
-        ("rules", rules), ("ewma", ewma), ("iforest", iforest),
-        ("rules+ewma", combined(rules, ewma)), ("rules+iforest", combined(rules, iforest)),
+        ("rules", rules), ("ewma", ewma), ("limit", limit), ("iforest", iforest),
+        ("rules+ewma+limit", combined(rules, ewma, limit)),
+        ("rules+iforest", combined(rules, iforest)),
     ]]
     scored = [f for f in test.faults if f.start_ts >= test.scored_from[f.machine]]
     counts = {"hours": TEST["hours"], "faults": len(scored),
               **{t: sum(f.type == t for f in scored) for t in simfaults.FAULT_TYPES}}
 
+    wear = slow_wear(models, chosen["ewma_half_life_s"], chosen["ewma_z"])
     report = {"splits": {"val": VAL, "test": TEST}, "chosen": chosen, "tuning": tuning,
-              "flatline_len": models.flatline_len, "test_counts": counts, "test": results,
+              "flatline_len": models.flatline_len, "test_counts": counts, "test": results, "slow_wear": wear,
               "runtime_s": round(time.time() - t_start, 1)}
     (a.out / "report.json").write_text(json.dumps(report, indent=2))
-    (a.out / "report.md").write_text(markdown(results, chosen, counts))
+    text = markdown(results, chosen, counts) + "\n" + slow_wear_markdown(wear)
+    (a.out / "report.md").write_text(text)
     a.config.parent.mkdir(parents=True, exist_ok=True)
     a.config.write_text(json.dumps(chosen, indent=2) + "\n")
-    print(markdown(results, chosen, counts))
+    print(text)
     print(f"done in {report['runtime_s']} s")
 
 

@@ -1,7 +1,7 @@
 """Live detection: read new telemetry from TimescaleDB, run the detectors, write alarms.
 
 Every POLL_S seconds the service fetches rows written since its cursor, feeds each machine's
-samples through the rules and the EWMA (the same streaming code the offline evaluation
+samples through the detectors (the same streaming code the offline evaluation
 scores), and upserts alarm events into the `anomalies` table: a row
 when an alarm is raised, then the same row updated with ended_at when it clears.
 
@@ -12,8 +12,8 @@ Decisions worth defending:
   transaction commits, and a row committed late must not fall behind the cursor.
 * Sample times must increase per machine. A row older than the last one processed (rare:
   a late replay) is counted and skipped, because the detectors' state assumes time order.
-* Warm-up from history. At start the service replays the last WARMUP_S of data without
-  writing alarms, so the EWMA has a baseline and restarts do not cause a burst of alarms.
+* Catch up from history. At start the service replays the last WARMUP_S of data without
+  writing alarms, so a restart does not cause a burst of alarms.
 * The service only reads telemetry and writes anomalies (role `detect`).
 """
 
@@ -35,6 +35,7 @@ from prometheus_client import Counter, Gauge, start_http_server
 
 from .events import Alarm, EventBuilder
 from .ewma import Ewma
+from .limits import VIBRATION, VibrationLimit
 from .rules import Rules
 from .series import SIGNALS, Series
 from .train import Models
@@ -71,12 +72,14 @@ class MachineState:
         self.machine = machine
         self.last_ts = -1
         k, clear = cfg["debounce_k"], cfg["clear_s"]
-        # The deployed combination is rules + EWMA, the best on validation data. Isolation
+        baseline = models.baseline[machine]
+        # Deployed: rules + EWMA, the best on validation data, plus the limit for slow wear. Isolation
         # Forest is evaluated offline only: on the test week it raised about 48 false alarms
         # per machine-day and caught fewer faults (RESULTS.md, M4).
         self.detectors = {
             "rules": Rules(models.flatline_len[machine]),
-            "ewma": Ewma(cfg["ewma_half_life_s"], cfg["ewma_z"], warmup=int(cfg["warmup_s"] * 2)),
+            "ewma": Ewma(cfg["ewma_half_life_s"], cfg["ewma_z"], baseline=baseline),
+            "limit": VibrationLimit(baseline[0][VIBRATION]),
         }
         self.events = {n: EventBuilder(machine, n, k, clear) for n in self.detectors}
 

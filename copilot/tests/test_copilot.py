@@ -273,3 +273,4 @@ def test_alarm_reason_says_why_the_detector_fired():
     assert alarm_reason("rules", float("inf")).startswith("bad quality")
     assert alarm_reason("rules", 40.0).startswith("frozen value: the same reading 40 samples")
     assert alarm_reason("ewma", 7.25).startswith("deviation: up to 7.2")
+    assert alarm_reason("limit", 4.62).startswith("level: 60 s mean vibration up to 4.6 mm/s")

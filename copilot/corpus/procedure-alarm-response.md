@@ -6,6 +6,8 @@ Each alarm names a machine, the detector that raised it and the signal it blames
   for longer than any healthy run. They point to instrumentation, not to the machine.
 - `ewma` alarms mean a signal moved far (more than 6 standard deviations) from its recent
   normal level. They point to a change in the process, such as heat or vibration.
+- `limit` alarms mean the 60-second mean of vibration passed twice the machine's healthy level,
+  or 4.5 mm/s. They catch wear that grows too slowly for `ewma`.
 An alarm stays open until its signal has been normal for 30 seconds, so it can remain open
 while a machine recovers.
 

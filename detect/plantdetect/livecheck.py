@@ -39,7 +39,7 @@ def main() -> None:
            f"user={e('DB_USER', 'detect')} password={e('DB_PASSWORD', '')}")
     with psycopg.connect(dsn) as conn:
         rows = conn.execute(QUERY, (a.from_ms, a.to_ms)).fetchall()
-    alarms = {"rules": [], "ewma": []}
+    alarms = {"rules": [], "ewma": [], "limit": []}
     for m, det, sig, start, raised, end, peak in rows:
         alarms.setdefault(det, []).append(Alarm(m, det, sig, start, raised, end,
                                                 peak if peak is not None else 0.0, True))
@@ -57,8 +57,8 @@ def main() -> None:
     def sc(al):
         return score(al, faults, spans, start, after_effect_s())
 
-    results = [summarise("rules", sc(alarms["rules"])), summarise("ewma", sc(alarms["ewma"])),
-               summarise("rules+ewma", sc(combined(alarms["rules"], alarms["ewma"])))]
+    results = [summarise(name, sc(found)) for name, found in alarms.items()]
+    results.append(summarise("deployed", sc(combined(*alarms.values()))))
     counts = {t: sum(f.type == t for f in faults)
               for t in ("bearing_wear", "overheat", "sensor_dropout", "stuck_value")}
     out = {"window_ms": [a.from_ms, a.to_ms], "minutes": round((a.to_ms - a.from_ms) / 60000, 1),

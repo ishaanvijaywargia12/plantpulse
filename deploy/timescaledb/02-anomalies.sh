@@ -9,7 +9,7 @@ SET client_min_messages = warning;  -- re-runs: no "already exists, skipping" no
 -- One row per alarm. Low volume, so a plain table, not a hypertable.
 CREATE TABLE IF NOT EXISTS anomalies (
     machine     text             NOT NULL,
-    detector    text             NOT NULL,   -- rules | ewma | iforest
+    detector    text             NOT NULL,   -- rules | ewma | limit
     signal      text             NOT NULL,   -- signal blamed when raised
     started_at  timestamptz      NOT NULL,   -- first anomalous sample
     raised_at   timestamptz      NOT NULL,   -- debounce satisfied: detection time

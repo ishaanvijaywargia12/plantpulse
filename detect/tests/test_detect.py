@@ -6,6 +6,8 @@ import pytest
 from plantdetect.events import Alarm, EventBuilder, run_offline
 from plantdetect.ewma import Ewma
 from plantdetect.iforest import WINDOW, IForestDetector, IForestModel, rolling_mean
+from plantdetect.limits import WINDOW as LIMIT_WINDOW
+from plantdetect.limits import VibrationLimit
 from plantdetect.rules import Rules, calibrate_flatline, longest_runs
 from plantdetect.scoring import Fault, score
 from plantdetect.series import SIGNALS, Decisions, Series
@@ -126,6 +128,49 @@ def test_ewma_is_chunk_invariant():
     X[600, 2] = np.nan
     s = series(X)
     same(Ewma(60, 5, warmup=100).update(s), chunked(Ewma(60, 5, warmup=100), s, [3, 97, 1, 250]))
+
+
+BASELINE = ([50.0, 2.0, 15.0, 2950.0], [0.05**2, 0.08**2, 0.1**2, 0.8**2])
+
+
+def test_ewma_with_a_commissioning_baseline_decides_from_the_first_sample():
+    X = noisy(400)
+    X[20:, 0] += 5.0
+    d = Ewma(half_life_s=60, z_max=6, baseline=BASELINE).update(series(X))
+    assert not d.hit[:20].any() and d.hit[20:].all()
+
+
+def test_a_dead_sensor_does_not_hide_a_fault_on_another_signal():
+    X = noisy(400)
+    X[50:, 3] = np.nan  # speed sensor dead
+    X[300:, 0] += 5.0
+    d = Ewma(half_life_s=60, z_max=6, baseline=BASELINE).update(series(X))
+    assert not d.hit[:300].any()
+    assert d.hit[300:].all() and (d.signal[300:] == 0).all()
+    assert (Ewma(60, 6, baseline=BASELINE).update(series(X * np.nan)).hit == -1).all()
+
+
+# ---- vibration limit ---------------------------------------------------------------------
+
+def test_wear_too_slow_for_the_ewma_trips_the_limit():
+    X = noisy(80_000)
+    X[:, 1] *= np.linspace(1, 3, len(X))  # 2 mm/s rising to 6 over 11 h
+    s = series(X)
+    assert not (Ewma(1800, 6, baseline=BASELINE).update(s).hit == 1).any()
+    d = VibrationLimit(healthy_mean=2.0).update(s)
+    first = int(np.argmax(d.hit == 1))
+    assert X[first - LIMIT_WINDOW:first, 1].mean() == pytest.approx(4.0, abs=0.05)
+    assert (d.hit[first + 2000:] == 1).all()
+
+
+def test_limit_ignores_spikes_and_is_capped_at_zone_d():
+    X = noisy(600)
+    X[300, 1] = 40.0
+    X[400:410, 1] = np.nan
+    s = series(X)
+    assert not (VibrationLimit(2.0).update(s).hit == 1).any()
+    assert VibrationLimit(healthy_mean=2.5).limit == 4.5
+    same(VibrationLimit(2.0).update(s), chunked(VibrationLimit(2.0), s, [1, 130, 7]))
 
 
 # ---- Isolation Forest --------------------------------------------------------------------

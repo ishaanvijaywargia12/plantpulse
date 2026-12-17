@@ -4,7 +4,7 @@
     rules alarm, signal has NULLs    -> sensor_dropout
     rules alarm, no NULLs            -> stuck_value
     ewma alarm on temperature        -> overheat
-    ewma alarm on anything else      -> bearing_wear
+    any other ewma or limit alarm    -> bearing_wear
 
 It answers the question the LLM eval must face: does the copilot diagnose better than a
 lookup table on the same scenarios? (It cites nothing and recommends nothing, which is the

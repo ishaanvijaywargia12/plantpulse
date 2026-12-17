@@ -27,6 +27,7 @@ TRAIN_SEED = 11
 class Models:
     flatline_len: dict[str, list[int]]
     iforest: dict[str, IForestModel]
+    baseline: dict[str, tuple[list[float], list[float]]]  # per signal: means, variances
 
 
 def by_machine(samples) -> dict[str, Series]:
@@ -40,6 +41,8 @@ def train(healthy: dict[str, Series]) -> Models:
     return Models(
         flatline_len={m: calibrate_flatline(s) for m, s in healthy.items()},
         iforest={m: IForestModel.train(s) for m, s in healthy.items()},
+        baseline={m: (s.X.mean(axis=0).tolist(), s.X.var(axis=0).tolist())
+                  for m, s in healthy.items()},
     )
 
 
