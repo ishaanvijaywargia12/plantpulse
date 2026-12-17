@@ -76,6 +76,7 @@ if(PLANTPULSE_BUILD_TESTS)
   enable_testing()
   find_package(GTest REQUIRED)
   add_executable(collector_tests
+    tests/test_ack_window.cpp
     tests/test_bounded_queue.cpp
     tests/test_config.cpp
     tests/test_decode.cpp

@@ -1,6 +1,7 @@
 #include "mqtt_publisher.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 
@@ -59,18 +60,15 @@ bool MqttPublisher::ready() const {
 
 bool MqttPublisher::publish(const std::string& topic, const std::string& payload) {
     if (!connected()) return false;
-    // Count before handing the message over: on_publish can run on the network thread
-    // before mosquitto_publish even returns, and the counter must never go below zero.
-    unacked_.fetch_add(1, std::memory_order_relaxed);
-    const int rc = mosquitto_publish(client_.get(), /*mid=*/nullptr, topic.c_str(),
-                                     static_cast<int>(payload.size()), payload.data(),
-                                     config_.qos, /*retain=*/false);
-    if (rc != MOSQ_ERR_SUCCESS) {
-        unacked_.fetch_sub(1, std::memory_order_relaxed);
+    return acks_.send([&]() -> std::optional<int> {
+        int mid = 0;
+        const int rc = mosquitto_publish(client_.get(), &mid, topic.c_str(),
+                                         static_cast<int>(payload.size()), payload.data(),
+                                         config_.qos, /*retain=*/false);
+        if (rc == MOSQ_ERR_SUCCESS) return mid;
         log::debug("mqtt publish failed: {}", mosquitto_strerror(rc));
-        return false;
-    }
-    return true;
+        return std::nullopt;
+    });
 }
 
 bool MqttPublisher::wait_connected(std::chrono::milliseconds timeout) const {
@@ -91,10 +89,9 @@ bool MqttPublisher::wait_for_acks(std::chrono::milliseconds timeout) const {
     return true;
 }
 
-void MqttPublisher::on_publish(mosquitto*, void* self, int) {
+void MqttPublisher::on_publish(mosquitto*, void* self, int mid) {
     auto* p = static_cast<MqttPublisher*>(self);
-    p->unacked_.fetch_sub(1, std::memory_order_relaxed);
-    CollectorStats::inc(p->stats_.mqtt_acked);
+    if (p->acks_.acknowledge(mid)) CollectorStats::inc(p->stats_.mqtt_acked);
 }
 
 void MqttPublisher::on_connect(mosquitto*, void* self, int rc) {

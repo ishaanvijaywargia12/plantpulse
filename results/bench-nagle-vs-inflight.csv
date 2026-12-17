@@ -1,0 +1,5 @@
+collector_code,broker_tcp_nodelay,devices,workers,poll_ms,max_inflight,offered_per_s,acked_per_s,overrun_per_s,collector_cpu_pct,broker_cpu_pct,dropped
+before write-ahead log (4134757),on,800,16,10,20,80000,79989,23,317,54,0
+before write-ahead log (4134757),off,800,16,10,20,80000,21850,4,298,9,711595
+write-ahead log,on,800,16,10,20,80000,79986,6,331,53,0
+write-ahead log,off,800,16,10,20,80000,20639,28,303,11,991849

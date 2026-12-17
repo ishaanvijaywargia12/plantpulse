@@ -85,11 +85,14 @@ public:
         out.push_back(single("plantpulse_queue_depth", "Readings waiting for the publisher", G,
                              static_cast<double>(s_.queue_depth())));
         out.push_back(single("plantpulse_buffer_spilled_total",
-                             "Messages written to the disk buffer", C, load(st.spilled_to_disk)));
+                             "Messages that had to wait on disk", C, load(st.spilled_to_disk)));
+        out.push_back(single("plantpulse_buffer_corrupt_total",
+                             "Damaged places found in the disk buffer", C,
+                             load(st.buffer_corrupt)));
         out.push_back(single("plantpulse_buffer_replayed_total",
                              "Messages replayed from the disk buffer", C,
                              load(st.replayed_from_disk)));
-        out.push_back(single("plantpulse_buffer_records", "Messages waiting in the disk buffer", G,
+        out.push_back(single("plantpulse_buffer_records", "Messages on disk waiting to be sent", G,
                              load(st.buffer_records)));
         out.push_back(single("plantpulse_buffer_bytes", "Disk buffer size in bytes", G,
                              load(st.buffer_bytes)));

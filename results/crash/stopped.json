@@ -1,0 +1,9 @@
+{
+  "case": "stopped",
+  "readings_per_s": 5000,
+  "taken_before_the_kill": 40850,
+  "arrived_from_that_run": 40850,
+  "lost": 0,
+  "recovered_from_disk": 13666,
+  "duplicates": 13018
+}

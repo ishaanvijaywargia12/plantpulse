@@ -1,0 +1,9 @@
+{
+  "case": "hung",
+  "readings_per_s": 5000,
+  "taken_before_the_kill": 45450,
+  "arrived_from_that_run": 45550,
+  "lost": 0,
+  "recovered_from_disk": 17321,
+  "duplicates": 11973
+}

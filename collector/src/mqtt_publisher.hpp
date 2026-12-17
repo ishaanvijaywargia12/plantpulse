@@ -3,7 +3,7 @@
 //
 // libmosquitto runs its own network thread (mosquitto_loop_start). That thread handles
 // keep-alives, QoS 1 acknowledgements and automatic reconnects with exponential back-off.
-// Our callbacks run on that thread, so they only update an atomic flag and log.
+// Our callbacks run on that thread, so they only record the acknowledgement or a flag, and log.
 //
 // The object registers `this` with libmosquitto as callback user data, so it must stay at
 // a fixed address: copying and moving are deleted.
@@ -13,6 +13,7 @@
 #include <memory>
 #include <string>
 
+#include "ack_window.hpp"
 #include "config.hpp"
 #include "forwarder.hpp"
 #include "stats.hpp"
@@ -45,7 +46,9 @@ public:
     // Returns false if the broker is not connected or libmosquitto rejects the message.
     bool publish(const std::string& topic, const std::string& payload) override;
 
-    std::size_t unacked() const { return unacked_.load(std::memory_order_relaxed); }
+    std::uint64_t settled() const override { return acks_.settled(); }
+
+    std::size_t unacked() const { return acks_.size(); }
     // Shutdown helper: wait until every published message has been acknowledged.
     bool wait_for_acks(std::chrono::milliseconds timeout) const;
 
@@ -64,7 +67,7 @@ private:
     MqttConfig config_;
     CollectorStats& stats_;
     std::atomic<bool> connected_{false};
-    std::atomic<std::size_t> unacked_{0};
+    AckWindow acks_;
     bool loop_started_ = false;
     std::unique_ptr<mosquitto, ClientDeleter> client_;
 };

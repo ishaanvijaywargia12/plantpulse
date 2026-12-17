@@ -25,12 +25,13 @@ struct CollectorStats {
     std::atomic<std::uint64_t> published{0};          // accepted by the MQTT client
     std::atomic<std::uint64_t> publish_failed{0};     // dropped (only without a disk buffer)
     std::atomic<std::uint64_t> mqtt_acked{0};         // PUBACK received from the broker
-    std::atomic<std::uint64_t> spilled_to_disk{0};
+    std::atomic<std::uint64_t> spilled_to_disk{0};    // had to wait on disk
     std::atomic<std::uint64_t> replayed_from_disk{0};
-    std::atomic<std::uint64_t> buffer_write_errors{0};  // could not spill: dropped
-    std::atomic<std::uint64_t> buffer_records{0};       // gauge
+    std::atomic<std::uint64_t> buffer_write_errors{0};  // could not log or send: dropped
+    std::atomic<std::uint64_t> buffer_records{0};       // gauge: waiting to be sent
     std::atomic<std::uint64_t> buffer_bytes{0};         // gauge
     std::atomic<std::uint64_t> buffer_evicted{0};       // dropped by the disk size cap
+    std::atomic<std::uint64_t> buffer_corrupt{0};       // damage found in the log
 
     static void inc(std::atomic<std::uint64_t>& c) { c.fetch_add(1, std::memory_order_relaxed); }
 };

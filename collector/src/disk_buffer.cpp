@@ -16,7 +16,7 @@ namespace plantpulse {
 namespace {
 
 constexpr std::size_t kHeaderBytes = 8;
-constexpr std::uint32_t kMaxBodyBytes = 16u << 20;  // anything larger must be corruption
+constexpr std::uint32_t kMaxBodyBytes = 64u << 10;  // readings are ~320 bytes; larger is corruption
 
 // The file format is little-endian by definition, written byte by byte, so files do not
 // depend on the host's endianness.
@@ -60,7 +60,7 @@ bool pread_exact(int fd, std::uint64_t offset, void* buf, std::size_t n) {
 
 struct ParsedRecord {
     BufferedMessage message;
-    std::uint64_t length = 0;  // header + body
+    std::uint64_t end = 0;  // offset just past it
 };
 
 // Reads the record at `offset`. Returns nullopt if it does not fit before `limit`, its CRC
@@ -83,7 +83,15 @@ std::optional<ParsedRecord> read_record(int fd, std::uint64_t offset, std::uint6
     const auto* chars = reinterpret_cast<const char*>(body.data());
     return ParsedRecord{{std::string(chars + 2, topic_len),
                          std::string(chars + 2 + topic_len, body_len - 2 - topic_len)},
-                        kHeaderBytes + body_len};
+                        offset + kHeaderBytes + body_len};
+}
+
+// The first intact record at or after `offset`. Normally that is `offset` itself; after damage
+// it tries every byte until a CRC matches again.
+std::optional<ParsedRecord> find_record(int fd, std::uint64_t offset, std::uint64_t limit) {
+    for (; offset + kHeaderBytes <= limit; ++offset)
+        if (auto rec = read_record(fd, offset, limit)) return rec;
+    return std::nullopt;
 }
 
 }  // namespace
@@ -130,35 +138,40 @@ void DiskBuffer::recover() {
     std::sort(indices.begin(), indices.end());
 
     for (const auto index : indices) {
-        Segment seg{index, path_for(index)};
+        Segment seg{index, path_for(index), next_append_};
         const auto file_size = std::filesystem::file_size(seg.path);
+        std::uint64_t valid_bytes = 0;
         {
             UniqueFd fd(::open(seg.path.c_str(), O_RDONLY | O_CLOEXEC));
-            if (!fd) continue;
-            while (auto rec = read_record(fd.get(), seg.size, file_size)) {
-                seg.size += rec->length;
+            if (!fd) {
+                log::error("disk buffer: cannot open {}: {}", seg.path.string(),
+                           std::strerror(errno));
+                continue;
+            }
+            while (auto rec = find_record(fd.get(), seg.size, file_size)) {
+                valid_bytes += kHeaderBytes + 2 + rec->message.topic.size() +
+                               rec->message.payload.size();
+                seg.size = rec->end;
                 ++seg.records;
             }
         }
-        if (seg.size < file_size) {
-            // A torn tail from a crash mid-write. Cut it off so the file holds only whole records.
+        if (valid_bytes < file_size) {
             ++corrupt_;
-            log::warn("disk buffer: {} has {} trailing bad bytes, truncating", seg.path.string(),
-                      file_size - seg.size);
-            std::filesystem::resize_file(seg.path, seg.size);
+            log::warn("disk buffer: skipped {} damaged bytes in {}, kept {} records",
+                      file_size - valid_bytes, seg.path.string(), seg.records);
         }
         if (seg.records == 0) {
             std::filesystem::remove(seg.path);
             continue;
         }
-        records_ += seg.records;
+        next_append_ += seg.records;
         bytes_ += seg.size;
         segments_.push_back(std::move(seg));
     }
     next_index_ = indices.empty() ? 0 : indices.back() + 1;
     // Old segments are never appended to again; the first append opens a fresh one.
-    if (records_ > 0)
-        log::info("disk buffer: recovered {} records ({} bytes) in {} segments", records_, bytes_,
+    if (!empty())
+        log::info("disk buffer: recovered {} records ({} bytes) in {} segments", records(), bytes_,
                   segments_.size());
 }
 
@@ -171,8 +184,9 @@ bool DiskBuffer::open_new_segment() {
         log::error("disk buffer: cannot create {}: {}", path.string(), std::strerror(errno));
         return false;
     }
-    segments_.push_back(Segment{index, path});
+    segments_.push_back(Segment{index, path, next_append_});
     writer_ = std::move(fd);
+    dir_dirty_ = true;
     return true;
 }
 
@@ -213,72 +227,98 @@ bool DiskBuffer::append(const BufferedMessage& message) {
     auto& seg = segments_.back();
     seg.size += record.size();
     ++seg.records;
-    ++records_;
+    ++next_append_;
     bytes_ += record.size();
     dirty_ = true;
     enforce_size_cap();
     return true;
 }
 
+void DiskBuffer::seek_reader() {
+    const auto seg = std::find_if(segments_.begin(), segments_.end(),
+                                  [this](const Segment& s) { return next_read_ < s.end(); });
+    if (read_index_ == seg->index) return;
+    read_index_ = seg->index;
+    read_offset_ = 0;
+    reader_.reset();
+}
+
 std::optional<BufferedMessage> DiskBuffer::peek() {
-    while (!segments_.empty()) {
-        auto& front = segments_.front();
+    peeked_end_ = 0;
+    while (unsent() > 0) {
+        seek_reader();
+        const auto seg = std::find_if(segments_.begin(), segments_.end(),
+                                      [this](const Segment& s) { return s.index == read_index_; });
         if (!reader_) {
-            reader_ = UniqueFd(::open(front.path.c_str(), O_RDONLY | O_CLOEXEC));
-            read_offset_ = 0;
+            reader_ = UniqueFd(::open(seg->path.c_str(), O_RDONLY | O_CLOEXEC));
             if (!reader_) {
-                log::error("disk buffer: cannot open {}: {}", front.path.string(),
+                log::error("disk buffer: cannot open {}: {}", seg->path.string(),
                            std::strerror(errno));
                 return std::nullopt;
             }
         }
-        if (auto rec = read_record(reader_.get(), read_offset_, front.size)) {
-            peeked_len_ = rec->length;
+        if (auto rec = find_record(reader_.get(), read_offset_, seg->size)) {
+            peeked_end_ = rec->end;
             return std::move(rec->message);
         }
-        // A record that passed the CRC when written fails now: the file was damaged on
-        // disk. Skip the rest of this segment rather than replay garbage.
-        if (segments_.size() == 1) writer_.reset();
-        const auto lost = drop_front_segment();
+        // Records that were intact when written are gone: the file was damaged since.
+        const auto lost = seg->end() - next_read_;
         corrupt_ += lost;
-        log::error("disk buffer: corrupt segment, skipped {} records", lost);
+        log::error("disk buffer: {} records in {} are damaged, skipped", lost, seg->path.string());
+        const bool nothing_in_flight = committed_ == next_read_;
+        next_read_ = seg->end();
+        if (nothing_in_flight) {
+            committed_ = next_read_;
+            drop_committed_segments();
+        }
     }
     return std::nullopt;
 }
 
-void DiskBuffer::pop() {
-    if (peeked_len_ == 0 || segments_.empty()) return;  // nothing was peeked
-    auto& front = segments_.front();
-    read_offset_ += peeked_len_;
-    peeked_len_ = 0;
-    ++front.consumed;
-    --records_;
-    if (front.consumed == front.records) {
-        // Fully replayed: delete the file. If it is also the segment being written, close
-        // the writer first; the next append opens a fresh segment.
-        if (segments_.size() == 1) writer_.reset();
-        drop_front_segment();
-    }
+std::uint64_t DiskBuffer::take() {
+    read_offset_ = std::exchange(peeked_end_, 0);
+    return next_read_++;
 }
 
-std::uint64_t DiskBuffer::drop_front_segment() {
-    auto& front = segments_.front();
-    const std::uint64_t remaining = front.records - front.consumed;
-    records_ -= remaining;
+std::uint64_t DiskBuffer::take_newest() {
+    seek_reader();
+    read_offset_ = segments_.back().size;
+    peeked_end_ = 0;
+    return next_read_++;
+}
+
+void DiskBuffer::commit(std::uint64_t id) {
+    if (id < committed_) return;  // already gone: evicted by the size cap while in flight
+    committed_ = id + 1;
+    drop_committed_segments();
+}
+
+void DiskBuffer::drop_committed_segments() {
+    while (!segments_.empty() && segments_.front().end() <= committed_) drop_front_segment();
+}
+
+void DiskBuffer::drop_front_segment() {
+    const auto& front = segments_.front();
+    // If it is also the segment being written, the next append opens a fresh one.
+    if (segments_.size() == 1) writer_.reset();
+    if (read_index_ == front.index) {
+        reader_.reset();
+        read_index_.reset();
+        peeked_end_ = 0;
+    }
+    committed_ = std::max(committed_, front.end());
+    next_read_ = std::max(next_read_, front.end());
     bytes_ -= front.size;
-    reader_.reset();
-    read_offset_ = 0;
-    peeked_len_ = 0;
     std::error_code ec;
     std::filesystem::remove(front.path, ec);  // unlink; ignore "already gone"
     segments_.pop_front();
-    return remaining;
 }
 
 void DiskBuffer::enforce_size_cap() {
     // Never evict the segment being written (the back one).
     while (bytes_ > options_.max_bytes && segments_.size() > 1) {
-        const auto lost = drop_front_segment();
+        const auto lost = segments_.front().end() - committed_;
+        drop_front_segment();
         evicted_ += lost;
         log::warn("disk buffer over {} bytes: evicted oldest segment ({} records)",
                   options_.max_bytes, lost);
@@ -287,8 +327,15 @@ void DiskBuffer::enforce_size_cap() {
 
 void DiskBuffer::sync() {
     if (writer_ && dirty_) {
-        ::fsync(writer_.get());
+        if (::fsync(writer_.get()) != 0)
+            log::error("disk buffer: fsync failed: {}", std::strerror(errno));
         dirty_ = false;
+    }
+    if (dir_dirty_) {  // without this, a power cut can lose the new file's name
+        UniqueFd dir(::open(options_.dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+        if (!dir || ::fsync(dir.get()) != 0)
+            log::error("disk buffer: directory fsync failed: {}", std::strerror(errno));
+        dir_dirty_ = false;
     }
 }
 

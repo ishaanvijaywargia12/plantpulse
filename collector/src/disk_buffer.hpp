@@ -1,6 +1,12 @@
 #pragma once
-// Disk-backed FIFO for store-and-forward: when the broker is unreachable, messages are
-// appended here and replayed in order once it is back.
+// Write-ahead log for store-and-forward. Every message is appended here before it is sent, and
+// leaves only once the broker has acknowledged it, so a crash at any point loses nothing that
+// was appended.
+//
+// Two positions move through the log:
+//   take()    the next message to send has been handed to the MQTT client
+//   commit()  the broker has acknowledged this message and every one before it
+// After a restart both start from the oldest record still on disk.
 //
 // On disk: a directory of append-only segment files, seg-<index>.log. Each record is
 //
@@ -9,17 +15,17 @@
 //
 // Why segments: a fully replayed segment is deleted with one unlink(), so disk space is
 // reclaimed without rewriting files, and the oldest data can be evicted cheaply when the
-// size cap is hit. Why a CRC: a crash or power loss can leave a half-written record at
-// the end of a file. On startup each segment is scanned and anything after the first bad
-// record is ignored instead of being replayed as garbage.
+// size cap is hit. Why a CRC: a crash can leave a half-written record at the end of a file, and
+// a disk can damage one in the middle. Damaged bytes are skipped up to the next record whose CRC
+// matches, so they cost the records they hit and nothing else.
 //
 // Durability: every append is one write() syscall, so a record survives a process crash
 // (it is in the kernel page cache). sync() calls fsync() for power-loss safety; the
 // Forwarder calls it at most once per fsync interval, trading <= 1 interval of data on
 // power loss for not paying an fsync per message.
 //
-// Delivery is at-least-once: pop() is called only after the broker accepted a message,
-// so a crash between publish and pop replays that message once more after restart.
+// Delivery is at-least-once. The positions are kept in memory, so after a crash the oldest
+// segment is replayed from its start: up to segment_bytes of duplicates, dropped downstream.
 //
 // Threading: not thread-safe by design. Exactly one thread (the publisher) owns it.
 
@@ -80,14 +86,17 @@ public:
 
     bool append(const BufferedMessage& message);  // false on I/O error
 
-    // Oldest unconsumed message, without removing it. Call pop() once it is delivered.
+    // The oldest message not yet taken.
     std::optional<BufferedMessage> peek();
-    void pop();
+    std::uint64_t take();         // takes the peeked message; returns its id for commit()
+    std::uint64_t take_newest();  // takes the only untaken message without reading it back
+    void commit(std::uint64_t id);
 
     void sync();  // fsync the segment being written
 
-    bool empty() const { return records_ == 0; }
-    std::uint64_t records() const { return records_; }
+    bool empty() const { return records() == 0; }
+    std::uint64_t records() const { return next_append_ - committed_; }  // not acknowledged
+    std::uint64_t unsent() const { return next_append_ - next_read_; }
     std::uint64_t bytes() const { return bytes_; }
     std::uint64_t evicted_records() const { return evicted_; }
     std::uint64_t corrupt_records() const { return corrupt_; }
@@ -96,28 +105,37 @@ private:
     struct Segment {
         std::uint64_t index = 0;
         std::filesystem::path path;
-        std::uint64_t size = 0;      // bytes of valid records
-        std::uint64_t records = 0;   // valid records written
-        std::uint64_t consumed = 0;  // records already popped (front segment only)
+        std::uint64_t first = 0;    // id of its first record
+        std::uint64_t size = 0;     // bytes up to the end of its last valid record
+        std::uint64_t records = 0;  // valid records
+        std::uint64_t end() const { return first + records; }
     };
 
     std::filesystem::path path_for(std::uint64_t index) const;
     void recover();
     bool open_new_segment();
-    std::uint64_t drop_front_segment();  // returns how many unconsumed records it held
+    void drop_front_segment();
+    void drop_committed_segments();
     void enforce_size_cap();
+    void seek_reader();  // points the reader at the segment that holds next_read_
 
     DiskBufferOptions options_;
     std::deque<Segment> segments_;  // oldest first; back() is the one being written
     UniqueFd writer_;               // open on segments_.back() while it accepts appends
     bool dirty_ = false;            // writes since the last fsync
+    bool dir_dirty_ = false;        // files created since the last fsync of the directory
 
-    UniqueFd reader_;               // open on segments_.front()
+    // Record ids count up from 0 in each run: committed_ <= next_read_ <= next_append_.
+    std::uint64_t committed_ = 0;
+    std::uint64_t next_read_ = 0;
+    std::uint64_t next_append_ = 0;
+
+    UniqueFd reader_;                         // opened by the first peek() of a segment
+    std::optional<std::uint64_t> read_index_;  // segment the reader is in
     std::uint64_t read_offset_ = 0;
-    std::uint64_t peeked_len_ = 0;  // size of the record returned by peek(), 0 if none
+    std::uint64_t peeked_end_ = 0;  // where the record returned by peek() ends, 0 if none
 
     std::uint64_t next_index_ = 0;
-    std::uint64_t records_ = 0;
     std::uint64_t bytes_ = 0;
     std::uint64_t evicted_ = 0;
     std::uint64_t corrupt_ = 0;

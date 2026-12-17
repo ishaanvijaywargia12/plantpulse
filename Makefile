@@ -1,7 +1,7 @@
 # One-command entry points. Everything runs in Docker; no local toolchain needed.
 .PHONY: help env test test-sim test-collector test-ingest test-detect test-ingest-db up down \
         clean logs m1 m2 m3 m4 probe fault metrics outage outage-restart bench latency \
-        ingest-outage eval detect-live test-copilot retrieval-eval copilot-baseline \
+        ingest-outage crash eval detect-live test-copilot retrieval-eval copilot-baseline \
         copilot-eval copilot-eval-local ask m5
 
 PROBE_SECONDS ?= 30
@@ -14,7 +14,7 @@ help:
 	@echo "make m2              - tests + both broker-outage tests (milestone 2)"
 	@echo "make m3              - tests, stack, DB integration test, latency report (milestone 3)"
 	@echo "make m4              - tests, offline detector evaluation, live detection check (~45-75 min)"
-	@echo "make eval            - offline evaluation: train, tune on validation, score on test (~3 min)"
+	@echo "make eval            - offline evaluation: train, tune on validation, score on test (~5 min)"
 	@echo "make detect-live     - live check: random faults for LIVE_MIN (30) minutes, scored"
 	@echo "make m5              - tests, retrieval eval, baseline and local-model copilot eval (free)"
 	@echo "make retrieval-eval  - score manual search (BM25) on labelled queries; no LLM"
@@ -27,6 +27,7 @@ help:
 	@echo "make metrics         - show the collector's Prometheus metrics"
 	@echo "make outage          - broker-outage test (store-and-forward, zero-loss check)"
 	@echo "make outage-restart  - same, and restart the collector mid-outage"
+	@echo "make crash           - kill the collector at 5,000 readings/s with the broker down or hung"
 	@echo "make ingest-outage   - stop ingest for a while; prove no rows lost; measure catch-up"
 	@echo "make latency         - sample-to-DB latency from TimescaleDB (stack must be up)"
 	@echo "make bench           - throughput sweep with the libmodbus bench PLC (~6 min)"
@@ -92,6 +93,9 @@ outage:
 outage-restart:
 	RESTART_COLLECTOR=1 scripts/outage_test.sh
 
+crash:
+	scripts/crash_test.sh
+
 ingest-outage:
 	scripts/ingest_outage_test.sh
 
@@ -136,8 +140,7 @@ m3: test up test-ingest-db
 	scripts/latency_report.sh '45 seconds'
 	@echo "M3 OK: dashboards at http://localhost:3000"
 
-# The live check waits for 26 fault-free minutes before it starts (EWMA warm-up and thermal
-# settling), so on a stack that just had faults the whole target can take over an hour.
+# The live check waits for 26 fault-free minutes before it starts (thermal settling), so on a stack that just had faults the whole target can take over an hour.
 m4: test eval detect-live
 	@echo "M4 OK: offline report in results/m4/report.md; live check in results/m4-live-*/"
 

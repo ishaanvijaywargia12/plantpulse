@@ -4,8 +4,8 @@
 //   main       - setup, then waits for SIGINT/SIGTERM, then runs the shutdown sequence
 //   scheduler  - Poller: ticks every poll interval, submits one poll per idle device
 //   pool (N)   - ThreadPool workers: do the Modbus reads and push Readings to the queue
-//   publisher  - pops Readings, serialises to JSON, publishes to MQTT or spills to disk,
-//                and replays the disk backlog once the broker is back
+//   publisher  - pops Readings, serialises to JSON, writes them to the disk log, publishes
+//                them to MQTT, and removes them once the broker has acknowledged them
 //   metrics    - prometheus-cpp's HTTP server threads (GET /metrics)
 //   stats      - logs counters every 10 s
 //   mosquitto  - libmosquitto's own network thread
@@ -208,12 +208,16 @@ int main(int argc, char** argv) {
     poller.stop();   // 1. no new polls; waits for in-flight polls to finish
     queue.close();   // 2. publisher forwards what is queued, tries to drain the disk backlog
     publisher_thread.join();
-    // 3. Messages handed to libmosquitto are only safe once the broker acknowledged them.
-    // If the broker is down there is nothing to wait for: those messages are lost (the
-    // known at-least-once gap, bounded by mqtt.max_unacked; see docs/design/collector.md).
-    if (publisher.unacked() > 0 &&
-        !(publisher.connected() && publisher.wait_for_acks(std::chrono::seconds(5))))
-        log::warn("{} messages unacknowledged at shutdown and lost", publisher.unacked());
+    // 3. give the broker a moment to acknowledge what was sent, then remove it from the log.
+    //    Anything it does not acknowledge stays there and the next run sends it again.
+    if (publisher.unacked() > 0 && publisher.connected())
+        publisher.wait_for_acks(std::chrono::seconds(5));
+    forwarder.drain(0);
+    if (buffer && !buffer->empty())
+        log::info("{} messages kept on disk for the next run", buffer->records());
+    else if (!buffer && publisher.unacked() > 0)
+        log::warn("{} messages unacknowledged at shutdown and lost: buffer is off",
+                  publisher.unacked());
     stats_thread.request_stop();
     stats_thread.join();
     log_stats(stats, queue.size());

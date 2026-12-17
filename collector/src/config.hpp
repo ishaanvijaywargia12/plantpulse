@@ -55,8 +55,8 @@ struct MqttConfig {
     // piling up in memory (e.g. during a network partition that TCP has not noticed yet).
     std::size_t max_unacked = 1000;
     // QoS 1 messages libmosquitto keeps on the wire before waiting for PUBACKs. Its own
-    // default is 20, which capped throughput at ~34k msgs/s in the M2 benchmark (about
-    // 20 / round-trip time); 200 carried the full 80k msgs/s offered. See RESULTS.md.
+    // default is 20, which is enough only while the broker answers at once (tcp_nodelay);
+    // 200 carried 80k msgs/s even without that. See RESULTS.md.
     int max_inflight = 200;
     int reconnect_max_s = 5;  // back-off cap between reconnect attempts (starts at 1 s)
 };
