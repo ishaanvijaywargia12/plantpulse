@@ -1,0 +1,12 @@
+name: ci
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # ThreadSanitizer aborts at startup when the kernel randomises addresses this widely.
+      - run: sudo sysctl vm.mmap_rnd_bits=28
+      - run: make test # every suite builds and runs in its own Docker image

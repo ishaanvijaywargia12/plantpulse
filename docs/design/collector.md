@@ -12,8 +12,8 @@ when a device or the broker misbehaves.
 scheduler thread ──every tick──► ThreadPool ──► poll_device(i) ──► BoundedQueue<Reading> ──► publisher thread
       (Poller)        one task per idle device     RegisterReader                 (drop + count if full)        │
                                                                                                     Forwarder ─┤
-                                                         broker ready and no backlog ──► MqttPublisher ──► MQTT
-                                                         otherwise ──► DiskBuffer (segments on disk) ──┘ replayed in order
+                                             every reading ──► DiskBuffer (segments on disk) ──► MqttPublisher ──► MQTT
+                                                                  ▲ removed once acknowledged ◄── AckWindow ◄── PUBACK
 metrics thread(s): GET /metrics ──► MetricsExporter reads CollectorStats atomics at scrape time
 ```
 
@@ -26,8 +26,9 @@ metrics thread(s): GET /metrics ──► MetricsExporter reads CollectorStats a
 | `thread_pool.{hpp,cpp}` | Fixed workers, `std::jthread` + `stop_token`, drains on shutdown |
 | `bounded_queue.hpp` | MPSC queue; producers never block |
 | `poller.{hpp,cpp}` | Scheduling, one-in-flight rule, back-off, sequence numbers |
-| `mqtt_publisher.{hpp,cpp}` | RAII over libmosquitto; connection state and PUBACK count via callbacks |
-| `forwarder.{hpp,cpp}` | Store-and-forward policy: publish directly, spill to disk, or replay |
+| `mqtt_publisher.{hpp,cpp}` | RAII over libmosquitto; connection state and PUBACKs via callbacks |
+| `ack_window.hpp` | Which published messages the broker has acknowledged, in order |
+| `forwarder.{hpp,cpp}` | Store-and-forward policy: log, send, remove once acknowledged |
 | `disk_buffer.{hpp,cpp}` | Segmented append-only log with CRC32 records, recovery and size cap |
 | `histogram.{hpp,cpp}` | Lock-free fixed-bucket histogram (poll latency) |
 | `metrics_exporter.{hpp,cpp}` | prometheus-cpp Collectable over the stats atomics; `/metrics` |
@@ -93,15 +94,25 @@ AddressSanitizer + UndefinedBehaviorSanitizer and once with ThreadSanitizer, and
 
 ## Store-and-forward (M2)
 
-**Policy (Forwarder).** Messages leave in the order they were produced. If the disk holds a
-backlog, new readings are appended behind it instead of jumping ahead. While the broker is
-ready, the publisher thread replays up to 256 backlog messages per loop iteration, so live
-readings still flow and the backlog shrinks steadily. A message is popped from disk only
-after `mosquitto_publish` accepted it.
+**Policy (Forwarder): write ahead.** Every reading is appended to the disk log before it is
+sent, and is removed only when the broker has acknowledged it and everything before it. So the
+log always holds whatever the broker might not have. Messages leave in the order they were
+produced: while a backlog exists, new readings wait behind it. The publisher sends up to 256
+waiting messages per loop iteration, so live readings still flow and the backlog shrinks.
 
-**"Ready" means connected and keeping up.** `MqttPublisher` counts messages handed to
-libmosquitto that have no PUBACK yet (the `on_publish` callback decrements the count). At
-`mqtt.max_unacked` (default 1000) the sink reports not-ready and new readings go to disk. This
+The first version wrote to disk only when the broker was down. Messages already handed to
+libmosquitto were then in memory only, and a collector killed at 5,000 readings/s lost up to
+`max_unacked` of them. The 30 readings/s outage test never showed it, because at that rate
+almost nothing is in flight. `make crash` is the test that does.
+
+**Matching acknowledgements (AckWindow).** Messages are published on one thread and
+acknowledged on libmosquitto's, possibly before `mosquitto_publish` has returned the message
+id. The window holds its lock across the publish, so an acknowledgement always finds its
+message. One for an unknown id is ignored: libmosquitto can report a failed publish and deliver
+the message later anyway.
+
+**"Ready" means connected and keeping up.** At `mqtt.max_unacked` messages without a PUBACK
+(default 1000) the sink reports not-ready and new readings wait on disk. This
 also covers a network partition that TCP has not noticed yet: without the cap, messages would
 pile up in libmosquitto's memory until keep-alive timed out.
 
@@ -111,39 +122,40 @@ pile up in libmosquitto's memory until keep-alive timed out.
 - *Segments* make reclaiming space cheap: a fully replayed file is unlinked, and when the
   256 MiB cap is reached the oldest segment is evicted as a whole (counted as
   `readings_dropped_total{reason="buffer_evicted"}`). The segment being written is never evicted.
-- *CRC32* makes recovery safe. On startup every segment is scanned, a torn tail left by a
-  crash is truncated, and corrupt records are never replayed as garbage.
+- *CRC32* makes recovery safe. On startup every segment is scanned. Damaged bytes are skipped
+  up to the next record whose CRC matches, so a torn tail or a flipped bit costs the records it
+  hits and no others. It is counted in `plantpulse_buffer_corrupt_total`.
 - *Durability*: each append is a single `write()` syscall, so it survives a process crash
-  (page cache). `fsync` runs at most once per `fsync_interval_ms` (1 s), so a power loss can
-  cost at most about one second of buffered data, without paying an fsync per message.
+  (page cache). `fsync` runs at most once per `fsync_interval_ms` (1 s), so a power cut can
+  cost about the last second of readings the broker had not yet acknowledged.
 - A file descriptor is owned by `UniqueFd` (move-only RAII), the same pattern as the
   `unique_ptr` deleters used for the C libraries.
 - The buffer is single-threaded by design: only the publisher thread touches it. Other
   threads see its size only through atomics in `CollectorStats`.
 
-**Delivery guarantee: at-least-once, with one documented gap.**
-- *Duplicates are possible.* The read position lives only in memory, so a segment that was
-  part-replayed before a crash is replayed again from its start. Consumers de-duplicate on
-  `(machine, boot_id, seq)`; `boot_id` (the collector's start time) was added to the payload
-  because `seq` restarts on every run.
-- *The gap.* A message that libmosquitto accepted but the broker had not yet acknowledged
-  lives only in libmosquitto's memory. If the connection drops, libmosquitto resends it after
-  reconnecting, so nothing is lost. But if the collector also exits before it reconnects,
-  those messages are lost, at most `max_unacked` of them, and the count is logged at
-  shutdown. Closing the gap needs write-ahead (append everything to disk first and pop only
-  on PUBACK), which costs a disk write per message even when the broker is healthy. That is
-  the next step if the guarantee has to be strict. The outage tests check this boundary:
-  the probe sees exactly `polls_ok` readings from the run that was restarted.
+**Delivery guarantee: at-least-once, from the log to the broker.**
+- *Duplicates are possible.* The read position lives only in memory, so after a crash the oldest
+  segment is sent again from its start: up to 4 MiB, about 13,000 readings. Consumers
+  de-duplicate on `(machine, boot_id, seq)`; `boot_id` (the collector's start time) is in the
+  payload because `seq` restarts on every run.
+- *What can still be lost.* Readings in the in-memory queue when the process is killed (they
+  have been polled but not yet logged, normally well under a millisecond's worth). Readings the
+  broker acknowledged and then lost itself: Mosquitto saves its queue every 5 s
+  (`autosave_interval`), so killing the *broker* can lose what it had queued for an offline
+  subscriber since the last save. Closing that needs a replicated broker, or an acknowledgement
+  from the database back to the collector.
 
 **Shutdown.** The publisher forwards everything still queued (to MQTT or to disk). If
 connected, it tries for up to 3 s to drain the disk backlog and waits up to 5 s for
-outstanding PUBACKs. Whatever is left stays on disk and the next run replays it. At startup
-the collector waits at most 2 s for the broker and then polls regardless, since nothing is
+outstanding PUBACKs. Whatever is not acknowledged by then stays on disk and the next run
+sends it. At startup the collector waits at most 2 s for the broker and then polls regardless, since nothing is
 lost while it is down.
 
 **In-flight window.** libmosquitto sends at most `max_inflight` QoS 1 messages before
-waiting for PUBACKs. Its default of 20 capped throughput at about 33k msgs/s in the benchmark
-(about 20 ÷ round-trip time). The collector sets 200, which carried the full 80k msgs/s offered.
+waiting for PUBACKs. Its default of 20 capped throughput at 21-33k msgs/s in the benchmark, and
+raising it to 200 gave the full 80k. The window was only where the problem showed. The cause was
+Nagle's algorithm in the broker holding back small PUBACK packets: with `set_tcp_nodelay true` a
+window of 20 also carries 80k msgs/s. The collector keeps 200, which tolerates a slower link.
 
 **Per-process device limit.** libmodbus waits with `select()`, which cannot handle file
 descriptors of 1024 or above (glibc aborts the process). With one socket per device, a
@@ -170,14 +182,15 @@ core library never depends on Prometheus, and the hot path only increments atomi
 | `plantpulse_readings_dropped_total{reason}` | counter | queue_full, no_buffer, buffer_write_error, buffer_evicted |
 | `plantpulse_published_total`, `plantpulse_mqtt_acked_total` | counter | Handed to libmosquitto / acknowledged by the broker |
 | `plantpulse_mqtt_connected`, `plantpulse_mqtt_unacked` | gauge | Broker state |
-| `plantpulse_buffer_records`, `plantpulse_buffer_bytes` | gauge | Disk backlog |
-| `plantpulse_buffer_spilled_total`, `plantpulse_buffer_replayed_total` | counter | Store-and-forward activity |
+| `plantpulse_buffer_records`, `plantpulse_buffer_bytes` | gauge | Readings waiting to be sent; size of the log |
+| `plantpulse_buffer_spilled_total`, `plantpulse_buffer_replayed_total` | counter | Readings that had to wait on disk, and were then sent |
+| `plantpulse_buffer_corrupt_total` | counter | Damaged places found in the log |
 
 Counters restart at zero with the process. Prometheus `rate()` handles that.
 
 ## Known limits
 
-- The unacknowledged-message gap described above (bounded by `max_unacked`).
+- The two gaps described above: the in-memory queue, and a broker that loses its own queue.
 - The size cap evicts the oldest data when an outage outlasts the disk budget (about 256 MiB,
   roughly 800k messages at about 320 bytes each). That is deliberate: losing the oldest data
   is better than filling the edge box's disk.

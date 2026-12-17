@@ -8,16 +8,18 @@ Prove it with numbers against the simulator's ground truth, never against our ow
 ```
 TimescaleDB telemetry ──(every 2 s, by ingested_at)──► detect service
                                                          per machine:  rules ─┐
+                                                                       limit ─┤
                                                                        EWMA ──┴─► EventBuilder ──► anomalies table ──► Grafana
 offline: plantsim models ──► 24 h healthy (train) │ 72 h faulty (validation) │ 168 h faulty (test) ──► same detectors ──► scoring
 ```
 
-## Three detectors, three jobs
+## Four detectors, four jobs
 
 | Detector | Catches | How |
 |---|---|---|
 | `rules` | sensor faults | NULL (0xFFFF) → bad quality, at once; the same value N times in a row → flatline |
 | `ewma` | physical faults | per-signal EWMA mean and variance, alarm when \|z\| > 6 |
+| `limit` | slow bearing wear | 60 s mean vibration above twice the healthy level, or 4.5 mm/s (ISO 10816 zone D) |
 | `iforest` | (evaluated, not deployed) | Isolation Forest on 5 s rolling means of the four signals |
 
 **Sensor faults need rules, not statistics.** A stuck sensor reports a perfectly normal
@@ -27,10 +29,13 @@ healthy repeats common: speed is whole rpm, so it legitimately repeats up to 15 
 hand-picked "5 identical values" would have fired all day.
 
 **The EWMA baseline**, with the decisions that turned out to matter:
-- *Warm-up with plain statistics.* An EWMA variance that starts at 0 makes early z-scores
-  huge. The first 10 minutes seed the mean and variance and make no decisions.
-- *Freeze while anomalous.* Otherwise a slow fault (bearing wear grows over minutes) is
-  absorbed into "normal".
+- *Start from the commissioning baseline.* An EWMA variance that starts at 0 makes early
+  z-scores huge. The first version spent its first 10 minutes averaging and made no decisions, so
+  a fault injected right after `make up` went unseen. It now starts from the mean and variance
+  of the 24 healthy training hours. After a lasting change to a machine, retrain.
+- *Score each signal on its own.* The first version skipped a whole row if any signal was NULL,
+  so one dead sensor hid every physical fault on that machine.
+- *Freeze while anomalous.* Otherwise the fault is absorbed into "normal".
 - *Hold off after an alarm.* Found by evaluation, not foreseen. After an overheat ends,
   temperature relaxes for minutes. Those samples sit under the threshold, so they were
   learned as normal, and the variance crept up. With faults every ~30 min and a 30 min
@@ -41,6 +46,13 @@ hand-picked "5 identical values" would have fired all day.
   1–3 σ samples, not a few large ones. A unit test reproduces both the failure and the fix.
 - *Re-baseline safeguard.* After 30 min of continuous anomaly the baseline re-learns, so a
   real permanent change of operating point cannot hold an alarm on forever.
+
+**The limit, because the EWMA cannot see slow wear.** The EWMA compares with the last half hour.
+Wear spread over half an hour or more is learned as it grows, never reaches z > 6, and so never
+freezes the baseline. The simulator's random faults last 3–7 minutes, which is why 100% recall on
+them hid this. The limit compares with two levels that do not move: twice the machine's healthy
+vibration, as the vibration guide advises, and ISO 10816-3 zone D. It is vibration only, because
+ISO gives that signal an absolute scale. A slow rise in temperature would still be missed.
 
 **Why Isolation Forest lost.** It is unsupervised and multivariate, so in principle it could
 learn "high vibration *for this load*". In practice:
@@ -75,11 +87,16 @@ error) is the obvious next step if load-dependent faults are added to the simula
   and passed through the register encoding (same quantisation, NULL for bad sensors).
   Modbus, MQTT and the database are skipped; the live check covers them.
 - **Splits:** train 24 h healthy (seed 11); validation 72 h with faults (seed 22); test 168 h
-  with faults (seed 44). Faults arrive per machine as a Poisson process (mean 30 min idle).
+  with faults (seed 55). Faults arrive per machine as a Poisson process (mean 30 min idle).
 - **Labels are used only for choosing thresholds (validation) and scoring (test).** Training
   uses healthy data only, as a plant would after commissioning.
-- **The first test split (seed 33) was retired.** It was used to diagnose the two problems
-  above, so it was no longer unseen; its report is kept in `results/m4/dev-seed33/`.
+- **Two earlier test splits (seeds 33 and 44) were retired.** The detectors were changed after
+  each was scored, so they were no longer unseen; their reports are in `results/m4/dev-seed33/`
+  and `dev-seed44/`.
+- **Slow wear is scored separately:** 45 bearing faults that take 0.5 to 24 h to reach 4×
+  vibration, because the random faults are all over within 7 minutes.
+- **The copilot's scenarios still use the M4 detectors** (no baseline, no limit), so its saved
+  results stay reproducible.
 - **Event-level scoring:**
   - A fault is detected if an alarm on its machine is raised during the fault.
     Time-to-detect = raise − fault start.
@@ -93,16 +110,16 @@ error) is the obvious next step if load-dependent faults are added to the simula
 - **Reads by `ingested_at`, not sample time.** Rows replayed from the collector's disk buffer
   after an outage carry old sample times but new ingest times. A cursor on `time` would skip
   them. It reads up to 2 s before now, so a row whose transaction commits late is not missed.
-- **Warm-up replay.** At start it replays the last ~11 min without writing alarms, so a
+- **Replay at start.** It replays the last ~11 min without writing alarms, so a
   restart does not cause a burst of alarms. It closes alarms a previous run left open.
 - **Writes one row per alarm.** It upserts each alarm into `anomalies` (role `detect`:
   read telemetry, write anomalies). A failed write is retried, not dropped, because the
   detector state has already moved on.
 - **Grafana** draws alarms as annotations on every plant chart and lists them in a table.
 
-**What the remaining misses are.** All 16 overheats the deployed detectors "missed" on the
-test week started while a temperature alarm from the previous fault's recovery tail was
-still open on that machine. The operator was already alarmed on that signal, but the strict
+**What the remaining misses are.** The deployed detectors "missed" 10 overheats and 1 stuck
+value on the test week. Each started while an alarm from the previous fault was still open on
+the same signal of that machine. The operator was already alarmed on that signal, but the strict
 rule (raised *during* the fault) counts it as missed. The rule was fixed before scoring and
 is kept as is.
 

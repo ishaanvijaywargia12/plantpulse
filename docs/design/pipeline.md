@@ -44,7 +44,8 @@ Mosquitto ──(MQTT v5, persistent session, QoS 1, manual PUBACK)──► ing
 **At-least-once delivery, made idempotent.**
 1. The MQTT session is persistent (v5 `clean_start=False`, 7-day session expiry), so the
    broker queues messages while ingest is down. Broker persistence is on, so the queue
-   also survives a broker restart.
+   also survives a clean broker restart. A broker that is *killed* loses what it queued since
+   its last save (every 5 s).
 2. PUBACK is sent **manually, only after the batch's transaction commits**
    (`manual_ack=True`, paho ≥ 2.0). A crash before commit means the broker redelivers.
 3. `ON CONFLICT DO NOTHING` drops the redelivered copies. The duplicate count is a metric.
@@ -68,7 +69,10 @@ redelivered copies become duplicates.
 goes back in front of newer messages, and the connection is rebuilt.
 
 **Invalid payloads** are counted, logged and acknowledged (after the next flush), so a
-poison message cannot be redelivered forever.
+poison message cannot be redelivered forever. The parser checks every value against what the
+table can hold, and rejects timestamps before 2000 or more than a day ahead. If the database
+still refuses a row, the batch is halved until that row is found, logged and dropped, and the
+rest is written.
 
 **Threads.** paho's network thread parses messages into the `Batcher` (a lock-protected
 list). The main thread flushes and sends the acks.

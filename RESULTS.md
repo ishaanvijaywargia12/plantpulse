@@ -1,5 +1,8 @@
 # Measured results
 
+Milestones appear in the order they were built. The 2026-12-17 section has the current numbers for the
+collector and the detectors.
+
 Only numbers that were actually measured. Each entry gives the date, the setup and the command.
 Host: Apple M5 Pro, 24 GB RAM, Docker Desktop 29.5.3 (linux/arm64 VM, 15 vCPU, 7.7 GiB).
 
@@ -340,6 +343,80 @@ Why each change was made:
 Both changes are generic tool-design fixes: what an alarm list shows, and what a label
 means. Nothing was tuned to individual scenarios. The test split was generated and scored
 only after v3 was frozen.
+
+## Crash safety, slow wear and bad messages — 2026-12-17
+
+A review of the finished system found gaps its own tests had missed. Each is fixed and measured here.
+
+### Collector killed under load (`make crash`; `results/crash/`)
+50 devices at 10 ms (5,000 readings/s). *Stopped*: broker stopped, collector restarted, broker started.
+*Frozen*: broker paused, collector killed with SIGKILL, broker resumed.
+
+| Case | Lost, first version | **Lost, write-ahead log** | Duplicates, write-ahead log |
+|---|---|---|---|
+| Stopped | 49 | **0** | 13,018 |
+| Frozen | 998 | **0** | 11,973 |
+
+- The first version wrote to disk only when the broker was down, so messages sent but not yet
+  acknowledged were in memory only. The M2 outage test runs at 30 msgs/s, where almost nothing is
+  waiting, so it never showed this.
+- The duplicates are the oldest log segment sent again after the restart. Ingest drops them.
+- Not covered: a *broker* killed with SIGKILL can lose up to 5 s of messages it had already acknowledged
+  for an offline subscriber (`autosave_interval`).
+
+### Throughput with the write-ahead log (`make bench`; `results/bench-sweep-write-ahead-log.csv`)
+
+| Devices | Workers | Offered/s | **Acked/s** | Skipped ticks/s | Collector CPU | Dropped |
+|--:|--:|--:|--:|--:|--:|--:|
+| 400 | 16 | 40,000 | 39,995 | 0 | 183% | 0 |
+| **800** | **16** | **80,000** | **79,980** | 21 | **332%** | **0** |
+| 800 | 4 | 80,000 | 59,440 | 20,559 | 307% | 0 |
+
+### Correction: the M2 bottleneck was Nagle, not the in-flight window
+M2 blamed libmosquitto's window of 20 for a 33k msgs/s ceiling, because raising it to 200 removed the
+ceiling. In this sweep a window of 20 carried the full load. What had changed was the broker setting
+`set_tcp_nodelay true`, added in M3 for latency. 800 devices, 16 workers, window of 20, 20 s
+(`results/bench-nagle-vs-inflight.csv`):
+
+| Collector | Nagle off in the broker | Nagle on |
+|---|---|---|
+| Before the write-ahead log | 79,989/s | 21,850/s, 711,595 dropped |
+| Write-ahead log | 79,986/s | 20,639/s, 991,849 dropped |
+
+So Nagle held back the broker's PUBACKs, and a larger window only hid it. The M2 ceiling and the M3
+latency stall had one cause.
+
+### Detection (`make eval`; `results/m4/report.md`)
+Two changes: the EWMA starts from the healthy training day instead of a 10-minute warm-up, and a
+fixed vibration limit (60 s mean above twice healthy, or 4.5 mm/s) joins the deployed set. Seed 44 was
+retired, and this is a new test week (seed 55, 941 faults). The chosen thresholds did not change.
+
+| Detector | Precision | Recall | False alarms / machine-day |
+|---|---|---|---|
+| **rules + EWMA + limit (deployed)** | **100%** | **98.8%** | **0** |
+| Isolation Forest | 72.2% | 38.5% | 46.0 |
+
+All 11 misses (10 overheats, 1 stuck value) started while an alarm was already open on the same signal.
+
+Bearing wear that takes longer than the random faults' 3-7 minutes (3 machines x 3 seeds each):
+
+| Wear reaches 4x vibration in | EWMA alone | **Deployed** | Vibration when alarmed |
+|---|---|---|---|
+| 0.5 h | 0/9 | **9/9** | 2.0-2.1x healthy |
+| 1, 3, 6 and 24 h | 0/36 | **36/36** | 1.9-2.0x healthy |
+
+The limit and the slow-wear test were written together, so this shows the gap is closed for this
+simulator's wear curve, not that every slow fault is caught.
+
+### Full stack, new code
+A separate copy of the stack was started, and two faults were injected about 30 s later. Overheating
+alarmed after 39 s and bearing wear after 54 s; the first version decided nothing for 10 minutes. Four
+malformed messages (not JSON, no schema, a sequence number too big for the column, an infinite
+temperature) were logged and dropped. Ingest kept running with no gap in any machine's sequence.
+
+### Tests
+Collector 51 (under ASan+UBSan and TSan), ingest 25 plus 2 against a database, detection 22, copilot 22.
+The copilot results above were not re-run. Its scenarios still use the M4 detectors.
 
 ## Not yet measured
 - Collector saturation above 80k msgs/s (needs more devices than one collector process can open)
