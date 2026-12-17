@@ -49,6 +49,14 @@ def test_missing_signal_is_null():
     payload(machine=""),
     payload(signals=[1]),
     payload(signals={"temperature_c": "hot"}),
+    payload(signals={"temperature_c": float("inf")}),
+    payload(signals={"temperature_c": 10**400}),
+    payload(sample_counter=2**31),
+    payload(seq=2**63),
+    payload(site="a\x00b"),
+    payload(site="\ud800"),
+    payload(sample_ts_ms=10**17),             # beyond what datetime can hold
+    payload(collected_ts_ms=4_000_000_000_000),  # the year 2096
 ])
 def test_rejects_invalid(bad):
     with pytest.raises(InvalidMessage):
@@ -58,6 +66,18 @@ def test_rejects_invalid(bad):
 def test_rejects_topic_machine_mismatch():
     with pytest.raises(InvalidMessage):
         parse_message(payload(), "plantpulse/blr-plant-1/motor-01/telemetry")
+
+
+def test_no_payload_can_stop_the_network_thread():
+    from types import SimpleNamespace
+
+    from plantingest.service import IngestService, Settings
+
+    service = IngestService(Settings())
+    for bad in (b"[" * 200_000, b"\xff", payload(sample_ts_ms=10**17)):
+        service._on_message(None, None, SimpleNamespace(payload=bad, topic=TOPIC, mid=1, qos=1))
+    batch = service.batcher.take()
+    assert batch.rows == [] and len(batch.acks) == 3  # dropped, and acknowledged
 
 
 # ---- batching ----------------------------------------------------------------------------
@@ -119,3 +139,24 @@ def test_writer_is_idempotent_and_keeps_nulls():
             conn.execute("DELETE FROM telemetry WHERE machine = %s", (machine,))
     finally:
         writer.close()
+
+
+@pytest.mark.skipif("PLANTPULSE_TEST_DSN" not in os.environ, reason="needs TimescaleDB")
+def test_a_row_the_database_refuses_does_not_block_the_rest():
+    import dataclasses
+
+    import psycopg
+
+    from plantingest.db import TelemetryWriter
+
+    machine = f"itest-{uuid.uuid4().hex[:8]}"
+    rows = [parse_message(payload(machine=machine, seq=i), None) for i in range(9)]
+    for i in (0, 4):  # past the parser's checks, as an unforeseen bad value would be
+        rows[i] = dataclasses.replace(rows[i], sample_counter=2**31)
+    writer = TelemetryWriter(os.environ["PLANTPULSE_TEST_DSN"])
+    try:
+        assert writer.write_valid(rows) == (7, [rows[0], rows[4]])
+    finally:
+        writer.close()
+        with psycopg.connect(os.environ["PLANTPULSE_TEST_DSN"]) as conn:
+            conn.execute("DELETE FROM telemetry WHERE machine = %s", (machine,))

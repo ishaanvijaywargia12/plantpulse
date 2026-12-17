@@ -45,6 +45,9 @@ class TelemetryWriter:
                 inserted = cur.rowcount
             conn.commit()
             return inserted
+        except psycopg.DataError:
+            conn.rollback()  # the connection is fine; a row is not
+            raise
         except psycopg.Error:
             # Drop the connection: after e.g. a server restart it is unusable, and a fresh
             # one on the next attempt is the simplest correct recovery.
@@ -53,6 +56,19 @@ class TelemetryWriter:
             finally:
                 self._conn = None
             raise
+
+    def write_valid(self, rows: list[Row]) -> tuple[int, list[Row]]:
+        """Like write(), but rows the database refuses are returned instead of blocking the
+        rest. Halving the batch finds each bad row in about log2(n) extra writes."""
+        try:
+            return self.write(rows), []
+        except psycopg.DataError:
+            if len(rows) == 1:
+                return 0, rows
+        half = len(rows) // 2
+        first, bad_first = self.write_valid(rows[:half])
+        second, bad_second = self.write_valid(rows[half:])
+        return first + second, bad_first + bad_second
 
     def close(self) -> None:
         if self._conn is not None:

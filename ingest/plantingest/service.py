@@ -39,12 +39,12 @@ from prometheus_client import Counter, Gauge, Histogram, start_http_server
 
 from .batcher import Batcher
 from .db import TelemetryWriter
-from .model import InvalidMessage, parse_message
+from .model import parse_message
 
 log = logging.getLogger("plantingest")
 
 RECEIVED = Counter("plantingest_messages_received_total", "MQTT messages received")
-INVALID = Counter("plantingest_messages_invalid_total", "Messages dropped as unparseable")
+INVALID = Counter("plantingest_messages_invalid_total", "Messages dropped: unparseable or refused")
 INSERTED = Counter("plantingest_rows_inserted_total", "Rows written to TimescaleDB")
 DUPLICATES = Counter("plantingest_rows_duplicate_total", "Rows skipped as already stored")
 DB_ERRORS = Counter("plantingest_db_errors_total", "Failed batch writes (retried)")
@@ -132,9 +132,11 @@ class IngestService:
         RECEIVED.inc()
         try:
             row = parse_message(msg.payload, msg.topic)
-        except InvalidMessage as exc:
+        except Exception as exc:
             # A bad payload will never become valid: ack it (after the next flush) and
-            # count it, rather than have the broker redeliver it forever.
+            # count it, rather than have the broker redeliver it forever. Not only
+            # InvalidMessage: deeply nested JSON raises RecursionError, and an exception
+            # that escapes from here ends paho's network thread for good.
             INVALID.inc()
             log.warning("invalid message on %s: %s", msg.topic, exc)
             row = None
@@ -150,7 +152,7 @@ class IngestService:
             return
         started = time.perf_counter()
         try:
-            inserted = self.writer.write(batch.rows)
+            inserted, refused = self.writer.write_valid(batch.rows)
         except psycopg.Error as exc:
             DB_ERRORS.inc()
             DB_UP.set(0)
@@ -167,7 +169,10 @@ class IngestService:
         if batch.rows:
             BATCH_ROWS.observe(len(batch.rows))
         INSERTED.inc(inserted)
-        DUPLICATES.inc(len(batch.rows) - inserted)
+        DUPLICATES.inc(len(batch.rows) - len(refused) - inserted)
+        INVALID.inc(len(refused))
+        for row in refused:
+            log.error("row refused by the database, dropped: %s", row)
         for row in batch.rows:
             SAMPLE_TO_DB.observe((committed - row.time).total_seconds())
 
